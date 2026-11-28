@@ -92,6 +92,8 @@ def probe(top,server_name,identity,cert,expected,log,daemon,label,check_vlan=Fal
     if check_vlan:
         vlan_ok=policy['final_vlan_matches'](server,expected_vlan,expected)
         print('Final reply VLAN attributes: '+('OK' if vlan_ok else 'FAIL')+' (expected '+(str(expected_vlan) if expected_vlan is not None else 'none')+')',flush=True)
+        if not vlan_ok:
+            policy['vlan_diagnostics'](server)
         passed=passed and vlan_ok
     print(label+': '+('PASS' if passed else 'FAIL')+
           f' (client_exit={p.returncode}, accept={accepted}, reject={rejected}, success={success}, failure={failure})',flush=True)

@@ -33,3 +33,5 @@ Isolated EAP-TLS syntax check reported successful on ARM64. Step 3 adds a dispos
 All five isolated EAP-TLS handshake/authorization controls reported passing on ARM64. Added ordered EAP-TLS network policy drafts and simulator; runtime rendering, functional policy/VLAN tests and versioned EAP activation remain pending.
 
 GUI network policy and simulation reported successful. Added typed policy rendering and functional lab checks for final RADIUS VLAN reply attributes and first-match denial. ARM64 validation pending. EAP activation, actual NAS VLAN enforcement, certificate revocation and production trust remain pending.
+
+First GUI-policy EAP handshake succeeded but VLAN reply verification failed; extended the lab parser and safe VLAN diagnostics. Actual VLAN verification remains pending.

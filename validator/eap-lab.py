@@ -18,10 +18,14 @@ SECRET='SyntheticSyntaxOnly2026'
 POLICY='''server freeradiusui_eap_deny {
     authorize {
         if (&User-Name == "freeradiusui-lab-client" && &TLS-Client-Cert-Common-Name == "freeradiusui-lab-client") {
-            ok
+            update control {
+                &Auth-Type := Accept
+            }
         }
         else {
-            reject
+            update control {
+                &Auth-Type := Reject
+            }
         }
     }
 }
@@ -39,6 +43,9 @@ def diagnostics(server,client):
         ('server: lab identity/CN condition true',server,r'if\s*\([^\n]*TLS-Client-Cert-Common-Name[^\n]*\)\s*->\s*TRUE'),
         ('server: lab identity/CN condition false',server,r'if\s*\([^\n]*TLS-Client-Cert-Common-Name[^\n]*\)\s*->\s*FALSE'),
         ('server: explicit policy reject',server,r'\[reject\]\s*=\s*reject'),
+        ('server: virtual server rejected certificate',server,r'Certificate rejected by the virtual server'),
+        ('server: missing Auth-Type',server,r'No Auth-Type found'),
+        ('server: explicit Accept Auth-Type',server,r'Auth-Type\s*(?::=|=)\s*Accept\b'),
         ('server: certificate verification failure',server,r'certificate verify failed|certificate verification failed|verify error|unable to get (?:local )?issuer certificate|self.signed certificate|unknown ca|certificate has expired|unsupported certificate purpose'),
         ('server: TLS alert',server,r'TLS.*(?:alert|fatal)|SSL.*(?:alert|fatal)'),
         ('server: TLS handshake completed',server,r'Handshake is finished|TLS session established|SSL negotiation finished successfully'),

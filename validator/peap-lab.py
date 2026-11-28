@@ -66,6 +66,43 @@ USERS='''files peap_lab_users {
 }
 '''
 
+# Only the disposable lab subprocesses get this provider configuration.
+# TLS protocol minimum, certificate checks and cipher security level are unchanged.
+OPENSSL_COMPAT='''openssl_conf = openssl_init
+config_diagnostics = 1
+
+[openssl_init]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+legacy = legacy_sect
+
+[default_sect]
+activate = 1
+
+[legacy_sect]
+activate = 1
+'''
+
+def crypto_environment(top):
+    conf=top/'openssl-peap-lab.cnf'
+    conf.write_text(OPENSSL_COMPAT,encoding='ascii')
+    os.chown(conf,0,grp.getgrnam('freerad').gr_gid)
+    conf.chmod(0o640)
+    env=dict(os.environ,OPENSSL_CONF=str(conf))
+    # Confirm MD4 and DES are actually available, using fixed test data.
+    for args,data in (
+        (['openssl','dgst','-md4'],b'abc'),
+        (['openssl','enc','-des-ecb','-K','0123456789abcdef','-nopad'],bytes(8)),
+    ):
+        result=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              env=env,timeout=5)
+        if result.returncode!=0:
+            raise RuntimeError('Lab cryptographic provider unavailable')
+    print('PEAP lab legacy primitive check: OK (lab processes only)',flush=True)
+    return env
+
 def diagnostics(server,client):
     # Report only fixed labels, module return codes and known EAP/reply types.
     # Do not print raw log lines: they can contain passwords and session keys.
@@ -87,6 +124,13 @@ def diagnostics(server,client):
         ('NT hash generation failed',r'Failed generating NT-Password'),
         ('Auth-Type missing',r'No Auth-Type found'),
         ('EAP handler or selection failed',r'Failed in handler|Failed in EAP select'),
+        ('EAP State missing or invalid',r'EAP requires the State attribute|mangled the State attribute'),
+        ('EAP session lookup failed',r'No EAP session matching state|EAP-response to an unknown EAP-request'),
+        ('EAP identity mismatch',r'Identity does not match User-Name'),
+        ('EAP method mismatch',r'EAP type is wrong|We expected EAP type'),
+        ('MSCHAP response malformed',r'Sent CHALLENGE expecting RESPONSE|Response is too short|Response is of incorrect length|Response contains contradictory length'),
+        ('MSCHAP response failed before verification',r'No MS-CHAP2-Success or MS-CHAP-Error was found'),
+        ('Server crypto error',r"Couldn't init MD4|Failed generating NT-Password|unsupported algorithm|digital envelope routines"),
         ('PEAP inner rejection',r'Tunneled authentication was rejected|Got tunneled reply code 3'),
         ('PEAP client rejected success',r'We sent a success, but the client did not agree|Client rejected our response'),
         ('TLS verification failure',r'certificate verify failed|unknown ca|TLS.*fatal'),
@@ -113,11 +157,13 @@ def diagnostics(server,client):
         ('Client negotiated PEAP',r'EAP-PEAP|EAP method.*PEAP'),
         ('Client negotiated MSCHAPv2',r'EAP-MSCHAPV2|EAP method.*MSCHAPV2'),
         ('Client TLS verification error',r'certificate verify failed|certificate verification failed|CTRL-EVENT-EAP-TLS-CERT-ERROR'),
+        ('Client MSCHAP response derivation failed',r'Failed to derive response|Failed to derive.*MSCHAP|Failed to generate NT-Response'),
+        ('Client crypto error',r'MD4.*(?:fail|unsupported)|DES.*(?:fail|unsupported)|digital envelope routines|unsupported algorithm|EVP.*(?:fail|error)'),
         ('Client received EAP failure',r'EAP-Failure|CTRL-EVENT-EAP-FAILURE'),
     ):
         print(name+': '+('yes' if re.search(pattern,client,re.I) else 'not detected'),flush=True)
 
-def probe(top,dns,user,password,expected,log,daemon,label):
+def probe(top,dns,user,password,expected,log,daemon,label,env):
     cfg=top/'supplicant.conf'
     cfg.write_text('network={\n'
         '    key_mgmt=WPA-EAP\n'
@@ -132,7 +178,7 @@ def probe(top,dns,user,password,expected,log,daemon,label):
         '}\n',encoding='ascii')
     offset=log.stat().st_size
     p=subprocess.run(['eapol_test','-c',str(cfg),'-a','127.0.0.1','-p','1812','-s',SECRET,'-t','10'],
-                     stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
+                     stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15,env=env)
     out=p.stdout.decode('utf-8','replace')
     with log.open('rb') as f:
         f.seek(offset)
@@ -171,6 +217,7 @@ def main():
     wrong=secrets.token_hex(24)
     with tempfile.TemporaryDirectory(prefix='peap-functional-',dir=RAM) as tmp:
         top=Path(tmp)
+        env=crypto_environment(top)
         conf=check['prepare_config'](top,chain,key,roots,gid)
         userfile=conf/'mods-config/files/peap-lab'
         check['write'](userfile,f'"{USER}" Cleartext-Password := "{password}"\n'.encode('ascii'),gid)
@@ -178,7 +225,7 @@ def main():
         check['write'](conf/'mods-enabled/eap',EAP.replace('CERT_DIR',str(conf/'freeradiusui-eap')).encode(),gid)
         check['write'](conf/'sites-enabled/freeradiusui_peap_inner',INNER.encode(),gid)
         p=subprocess.run(['freeradius','-XC','-d',str(conf)],stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20,env=env)
         if p.returncode!=0:
             print('PEAP lab syntax: FAIL (details suppressed)',flush=True)
             return 1
@@ -186,7 +233,7 @@ def main():
         log=top/'radius-debug.log'
         with log.open('wb') as f:
             daemon=subprocess.Popen(['stdbuf','-oL','-eL','freeradius','-X','-d',str(conf)],
-                stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT)
+                stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,env=env)
         try:
             for _ in range(50):
                 if daemon.poll() is not None:
@@ -203,7 +250,7 @@ def main():
                 (USER,password,'accept','Positive control after denials'),
             ]
             for user,pw,expected,label in tests:
-                if not probe(top,sys.argv[1],user,pw,expected,log,daemon,label):
+                if not probe(top,sys.argv[1],user,pw,expected,log,daemon,label,env):
                     return 1
             print('PEAP-MSCHAPv2 functional lab: PASS',flush=True)
             return 0

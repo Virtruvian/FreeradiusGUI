@@ -41,3 +41,5 @@ ARM64 policy/VLAN lab reported all positive and negative checks passing, includi
 Added combined immutable EAP candidate syntax validation, protocol acknowledgement and browser timeout. Target-host verification pending. Schema 2 runtime activation and rollback remain blocked.
 
 Combined EAP syntax validation reported successful on ARM64. Added isolated runtime activation and rollback support for schema 2 candidates, separate encrypted runtime state and tmpfs config. Target-host activation, rollback and restart tests pending; live positive/negative runtime authentication and forced-failure recovery remain pending.
+
+GUI EAP activation reported successful. Added host-admin active-runtime EAP wire test with response authenticator and VLAN decoding. Active positive/negative tests, restart persistence and rollback verification pending.

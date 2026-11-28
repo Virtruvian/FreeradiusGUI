@@ -66,6 +66,57 @@ USERS='''files peap_lab_users {
 }
 '''
 
+def diagnostics(server,client):
+    # Report only fixed labels, module return codes and known EAP/reply types.
+    # Do not print raw log lines: they can contain passwords and session keys.
+    print('===== FILTERED PEAP DIAGNOSTICS =====',flush=True)
+    checks=(
+        ('PEAP module',r'\beap_peap\s*:'),
+        ('Inner identity received',r'Got inner identity|Got tunneled identity'),
+        ('Expected inner identity',r'Got inner identity [\x27"]?freeradiusui-peap-client\b|Got tunneled identity of freeradiusui-peap-client\b'),
+        ('Inner virtual server reached',r'Sending tunneled request to freeradiusui_peap_inner|server freeradiusui_peap_inner \{'),
+        ('Inner identity guard rejected',r'if\s*\([^)]*User-Name\s*!=\s*"freeradiusui-peap-client"[^)]*\)\s*->\s*TRUE'),
+        ('Inner identity guard passed',r'if\s*\([^)]*User-Name\s*!=\s*"freeradiusui-peap-client"[^)]*\)\s*->\s*FALSE'),
+        ('Synthetic account matched',r'peap_lab_users:.*Matched entry'),
+        ('Inner EAP type selected',r'Found &control:EAP-Type = (?:mschapv2|MS-CHAP-V2)|Setting default EAP type for tunneled EAP session'),
+        ('MSCHAPv2 module reached',r'\beap_mschapv2\s*:'),
+        ('MSCHAP password check reached',r'Client is using MS-CHAPv2|Found Cleartext-Password, hashing to create NT-Password|Found NT-Password'),
+        ('MSCHAP success',r'MSCHAP Success|MS-CHAP2-Success|Tunneled authentication was successful'),
+        ('MSCHAP failure',r'MSCHAP Failure|MS-CHAP-Error|MS-CHAP2-Response is incorrect'),
+        ('Known good password missing',r'No Cleartext-Password|No NT-Password|No known good password'),
+        ('NT hash generation failed',r'Failed generating NT-Password'),
+        ('Auth-Type missing',r'No Auth-Type found'),
+        ('EAP handler or selection failed',r'Failed in handler|Failed in EAP select'),
+        ('PEAP inner rejection',r'Tunneled authentication was rejected|Got tunneled reply code 3'),
+        ('PEAP client rejected success',r'We sent a success, but the client did not agree|Client rejected our response'),
+        ('TLS verification failure',r'certificate verify failed|unknown ca|TLS.*fatal'),
+    )
+    for name,pattern in checks:
+        print(name+': '+('yes' if re.search(pattern,server,re.I) else 'not detected'),flush=True)
+    # Ordered timeline of fixed tokens only; covers inner and outer requests.
+    timeline=[]
+    for line in server.splitlines():
+        m=re.search(r'\[(peap_lab_users|mschap|eap|reject|pap)\]\s*=\s*(ok|updated|noop|notfound|reject|fail|invalid|handled|userlock)\b',line)
+        if m:
+            timeline.append('module '+m.group(1)+' = '+m.group(2))
+        m=re.search(r'Found Auth-Type = (EAP|MS-CHAP|MSCHAP|Reject|Accept|PAP)\b',line,re.I)
+        if m:
+            timeline.append('Auth-Type '+m.group(1))
+        m=re.search(r'Got tunneled reply(?: RADIUS)? code (2|3|11)\b',line)
+        if m:
+            timeline.append('Inner reply '+{'2':'Accept','3':'Reject','11':'Challenge'}[m.group(1)])
+        m=re.search(r'(?:Found &control:EAP-Type =|Using default_eap_type =)\s*(peap|mschapv2|tls|md5)\b',line,re.I)
+        if m:
+            timeline.append('Selected EAP '+m.group(1).lower())
+    print('Module timeline: '+(' -> '.join(timeline[-80:]) if timeline else 'not detected'),flush=True)
+    for name,pattern in (
+        ('Client negotiated PEAP',r'EAP-PEAP|EAP method.*PEAP'),
+        ('Client negotiated MSCHAPv2',r'EAP-MSCHAPV2|EAP method.*MSCHAPV2'),
+        ('Client TLS verification error',r'certificate verify failed|certificate verification failed|CTRL-EVENT-EAP-TLS-CERT-ERROR'),
+        ('Client received EAP failure',r'EAP-Failure|CTRL-EVENT-EAP-FAILURE'),
+    ):
+        print(name+': '+('yes' if re.search(pattern,client,re.I) else 'not detected'),flush=True)
+
 def probe(top,dns,user,password,expected,log,daemon,label):
     cfg=top/'supplicant.conf'
     cfg.write_text('network={\n'
@@ -100,15 +151,7 @@ def probe(top,dns,user,password,expected,log,daemon,label):
         passed=p.returncode!=0 and failure and rejected and not accepted and 'timed out' not in out.lower()
     print(f'{label}: {"PASS" if passed else "FAIL"} (accept={accepted}, reject={rejected}, inner_mschap={inner}, client_exit={p.returncode})',flush=True)
     if not passed:
-        for name,pattern in (
-            ('PEAP module',r'eap_peap'),
-            ('inner virtual server',r'freeradiusui_peap_inner'),
-            ('MSCHAP success',r'MS-CHAP2-Success|MS-CHAP2-Success'),
-            ('MSCHAP failure',r'MS-CHAP-Error|MS-CHAP2-Response.*failed|MS-CHAP2-Response is incorrect'),
-            ('known good password missing',r'No Cleartext-Password|No NT-Password|No known good password'),
-            ('TLS verification failure',r'certificate verify failed|unknown ca|TLS.*fatal'),
-        ):
-            print(name+': '+('yes' if re.search(pattern,server,re.I) else 'not detected'),flush=True)
+        diagnostics(server,out)
     return passed
 
 def main():

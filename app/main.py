@@ -13,6 +13,7 @@ from radius_status import read_status
 import config_versions
 import validation_client
 import activation_client
+import certificates
 import json
 from threading import Lock
 validation_lock = Lock()
@@ -35,6 +36,7 @@ def db():
         conn.execute('CREATE TABLE IF NOT EXISTS vlans (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS local_users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password_hash TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         config_versions.init_versions(conn)
+        certificates.init_certificates(conn)
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -105,7 +107,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.5', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.3.0-dev.1', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -290,3 +292,33 @@ def activate_config(ident:int,item:ActivationRequest):
         return {'status':result['status'],'active_version':result['active_version']}
     finally:
         validation_lock.release()
+
+@app.get('/api/certificates', dependencies=[Depends(auth)])
+def certificate_list():
+    with db() as c:
+        return {'bundles':[certificates.describe(r) for r in c.execute('SELECT * FROM certificate_bundles ORDER BY name')]}
+
+@app.post('/api/certificates', dependencies=[Depends(write)], status_code=201)
+def certificate_create(item:certificates.CertificateInput):
+    try:
+        with db() as c:
+            return certificates.add(c,item)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Certificaatnaam bestaat al.') from None
+
+@app.put('/api/certificates/{ident}', dependencies=[Depends(write)])
+def certificate_rename(ident:int,item:certificates.CertificateRename):
+    try:
+        with db() as c:
+            if not c.execute('UPDATE certificate_bundles SET name=? WHERE id=?',(certificates.label(item.name),ident)).rowcount:
+                raise HTTPException(404,'Certificaatbundel niet gevonden.')
+            return certificates.describe(c.execute('SELECT * FROM certificate_bundles WHERE id=?',(ident,)).fetchone())
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Certificaatnaam bestaat al.') from None
+
+@app.delete('/api/certificates/{ident}', dependencies=[Depends(write)])
+def certificate_delete(ident:int):
+    with db() as c:
+        if not c.execute('DELETE FROM certificate_bundles WHERE id=?',(ident,)).rowcount:
+            raise HTTPException(404,'Certificaatbundel niet gevonden.')
+    return {'ok':True}

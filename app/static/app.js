@@ -9,6 +9,7 @@ async function refresh(){state=await api('/api/state');render();}
 function render(){ $('title').textContent=page; $('nav').replaceChildren();for(const [p,icon] of pages){const b=document.createElement('button');b.textContent=icon+'  '+p;b.className=p===page?'active':'';b.onclick=()=>{page=p;$('message').hidden=true;render()};$('nav').append(b);}const root=$('content');if(!state)return;
 if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span class="muted">RADIUS-service</span><span id="radius-health-value" class="metric radius-health" role="status">Status ophalen…</span><span id="radius-health-detail" class="muted">Geïsoleerde testservice</span></div>${[['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients, VLANs en lokale gebruikers. De geïsoleerde RADIUS-testservice gebruikt uitsluitend expliciet geactiveerde versies. Bekijk de actieve versie bij Configuratie.</p></div>`;paintRadiusHealth(state.radius_health);pollRadiusHealth();return;}
 if(page==='RADIUS-clients'||page==='VLANs'){const client=page==='RADIUS-clients',items=client?state.clients:state.vlans;root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>${page}</h2><span class="muted">${items.length} conceptrecords</span></div><button id="add">+ Toevoegen</button></div><div class="tablewrap"><table><thead><tr>${(client?['Naam','IP / CIDR','Secret','Acties']:['VLAN ID','Naam','Omschrijving','Acties']).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${(client?[r.name,r.address,'••••••••']:[r.id,r.name,r.description]).map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="small secondary" data-edit="${r.id}">Bewerken</button><button class="small danger" data-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>${items.length?'':'<p>Nog geen records. Voeg er een toe om te beginnen.</p>'}</div>`;$('add').onclick=()=>edit(client);root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(client,items.find(r=>r.id===Number(b.dataset.edit))));root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit conceptrecord verwijderen?'))return;try{await api('/api/'+(client?'clients':'vlans')+'/'+b.dataset.delete,'DELETE');await refresh();message('Record verwijderd.')}catch(e){message(e.message,true)}});return;}
+if(page==='Certificaten'){renderCertificates(root);return;}
 if(page==='Lokale gebruikers'){renderUsers(root);return;}
 if(page==='Configuratie'){renderConfig(root);return;}
 const descriptions={'Certificaten':'Importeren, ketens, sleutelbeheer en CSR-generatie.','EAP-profielen':'EAP-TLS en PEAP-MSCHAPv2, later eventueel EAP-TTLS.','Active Directory':'Optionele domeinkoppeling en groepsselectie.','Lokale gebruikers':'Lokale accounts onafhankelijk van AD.','Netwerkbeleid':'Geordende allow/deny-regels en VLAN-toewijzing.','Live logging':'Authenticatieresultaten en foutdiagnose.','Instellingen':'HTTPS, beheeraccounts en back-ups.'};root.innerHTML=`<div class="card"><h2>${page}</h2><p>${esc(descriptions[page])}</p><span class="tag">GEPLAND · nog niet geïmplementeerd</span></div>`;
@@ -149,4 +150,44 @@ function renderActivation(v){
       };
     }catch(e){if(review.isConnected)review.textContent=e.message}
   };
+}
+
+let certificateRequest=0;
+const certStatus={current:'Binnen geldigheid',expiring:'Verloopt binnenkort',expired:'Verlopen',not_yet_valid:'Nog niet geldig'};
+async function renderCertificates(root){
+  const token=++certificateRequest;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Certificaten en ketens</h2><span class="muted">Publieke X.509-inventaris</span></div><button id="cert-add">+ Importeren</button></div><p>Importeer een PEM-bundel of een DER-certificaat. Voor een keten: servercertificaat eerst, daarna de uitgevende CA's. Importeren stelt nog geen vertrouwen in en wijzigt de actieve RADIUS-configuratie niet.</p><span class="tag">GEEN PRIVÉSLEUTELS · GEEN EAP-ACTIVATIE</span></div><div id="cert-list" class="card">Certificaten ophalen…</div>`;
+  $('cert-add').onclick=()=>editCertificate();
+  try{
+    const data=await api('/api/certificates');
+    if(page!=='Certificaten'||token!==certificateRequest)return;
+    const target=$('cert-list');
+    target.innerHTML=data.bundles.length?data.bundles.map(b=>`<details class="cert-bundle"><summary><strong>${esc(b.name)}</strong> · ${b.certificates.length} certifica(a)t(en)</summary><div class="toolbar"><span class="muted">Geen automatisch vertrouwen</span><div><button class="small secondary" data-cert-edit="${b.id}">Naam wijzigen</button> <button class="small danger" data-cert-delete="${b.id}">Verwijder</button></div></div>${b.certificates.map((c,i)=>`<div class="cert-entry"><strong>${i+1}. ${esc(c.subject||'(leeg subject)')}</strong><p class="muted">${c.is_ca?'CA-certificaat':'Eindcertificaat'} · ${esc(certStatus[c.status])}</p><dl><dt>Uitgever</dt><dd>${esc(c.issuer)}</dd><dt>Geldig vanaf</dt><dd>${esc(new Date(c.not_before).toLocaleString())}</dd><dt>Geldig tot</dt><dd>${esc(new Date(c.not_after).toLocaleString())}</dd><dt>Serienummer</dt><dd>${esc(c.serial)}</dd><dt>SHA-256</dt><dd>${esc(c.sha256)}</dd></dl>${i<b.chain_links.length?`<p>Handtekening naar volgende certificaat: <strong class="${b.chain_links[i]?'health-ok':'health-bad'}">${b.chain_links[i]?'Gecontroleerd':'Niet bevestigd'}</strong></p>`:''}</div>`).join('')}<p class="muted">Handtekeningcontroles bewijzen geen vertrouwde keten; trust anchors, CA-beperkingen en intrekking worden nog niet gevalideerd.</p></details>`).join(''):'Nog geen certificaten geïmporteerd.';
+    target.querySelectorAll('[data-cert-edit]').forEach(b=>b.onclick=()=>editCertificate(data.bundles.find(x=>x.id===Number(b.dataset.certEdit))));
+    target.querySelectorAll('[data-cert-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Deze publieke certificaatbundel verwijderen?'))return;try{await api('/api/certificates/'+b.dataset.certDelete,'DELETE');if(page==='Certificaten'){render();message('Bundel verwijderd.')}}catch(e){if(page==='Certificaten')message(e.message,true)}});
+  }catch(e){if(page==='Certificaten'&&token===certificateRequest)$('cert-list').textContent=e.message}
+}
+function editCertificate(record){
+  $('modal-title').textContent=record?'Naam van certificaatbundel wijzigen':'Publiek certificaat importeren';
+  $('fields').innerHTML=`<label for="cert-name">Naam</label><input id="cert-name" maxlength="80" required value="${esc(record?.name)}">${record?'':`<label for="cert-file">Certificaatbestand (PEM, CRT, CER, DER)</label><input id="cert-file" type="file" accept=".pem,.crt,.cer,.der" required><p class="muted">Maximaal 256 KiB / 16 certificaten. Geen PFX of privésleutels.</p>`}`;
+  $('editor').onsubmit=async e=>{
+    e.preventDefault();
+    const button=$('editor').querySelector('[type=submit]');
+    button.disabled=true;
+    try{
+      const payload={name:$('cert-name').value};
+      if(!record){
+        const file=$('cert-file').files[0];
+        if(!file||file.size>262144)throw Error('Kies een certificaatbestand van maximaal 256 KiB.');
+        const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
+        for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        payload.data=btoa(binary);
+      }
+      await api('/api/certificates'+(record?'/'+record.id:''),record?'PUT':'POST',payload);
+      $('modal').close();
+      if(page==='Certificaten'){render();message(record?'Naam gewijzigd.':'Publieke certificaten geïmporteerd. Nog niet actief.');}
+    }catch(e){$('modal').close();if(page==='Certificaten')message(e.message,true)}
+    finally{button.disabled=false;}
+  };
+  $('modal').showModal();
 }

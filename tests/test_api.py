@@ -158,3 +158,35 @@ def test_activation_requires_validated_and_expected_version(api,monkeypatch):
     assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':1}).status_code==409
     assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':0},headers={'X-CSRF-Token':'wrong'}).status_code==403
     assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':0}).json()=={'status':'applied','active_version':ident}
+
+def test_public_certificate_inventory(api):
+    import base64
+    from datetime import datetime,timedelta,timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes,serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key=ec.generate_private_key(ec.SECP256R1())
+    name=x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'Synthetic Lab CA')])
+    now=datetime.now(timezone.utc)
+    cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name)
+          .public_key(key.public_key()).serial_number(1)
+          .not_valid_before(now-timedelta(days=1)).not_valid_after(now+timedelta(days=90))
+          .add_extension(x509.BasicConstraints(ca=True,path_length=None),critical=True)
+          .sign(key,hashes.SHA256()))
+    pem=cert.public_bytes(serialization.Encoding.PEM)
+    def data(raw): return base64.b64encode(raw).decode()
+    r=api.post('/api/certificates',json={'name':'Lab CA','data':data(pem)})
+    assert r.status_code==201
+    bundle=r.json()
+    assert bundle['certificates'][0]['is_ca'] and bundle['certificates'][0]['status']=='current'
+    assert bundle['chain_links']==[]
+    assert 'BEGIN CERTIFICATE' not in r.text
+    ident=bundle['id']
+    assert api.put(f'/api/certificates/{ident}',json={'name':'Renamed CA'}).status_code==200
+    assert api.post('/api/certificates',json={'name':'DER CA','data':data(cert.public_bytes(serialization.Encoding.DER))}).status_code==201
+    private=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+    for bad in (private,pem+private,pem+pem,b'invalid'):
+        assert api.post('/api/certificates',json={'name':'Invalid','data':data(bad)}).status_code==422
+    assert api.get('/api/certificates',auth=('admin','wrong')).status_code==401
+    assert api.delete(f'/api/certificates/{ident}',headers={'X-CSRF-Token':'wrong'}).status_code==403
+    assert api.delete(f'/api/certificates/{ident}').status_code==200

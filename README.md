@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.2.0-dev.5
+# FreeradiusUI — v0.3.0-dev.1
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -120,3 +120,7 @@ sudo docker compose --profile runtime logs --tail=30 radius
 ```
 
 Test v1, v2, then v1 again; check active version after restarting radius. All activation requests require previously recorded valid syntax and the expected currently active version. A timeout does not imply failure; refresh active status before retry. Use only synthetic secrets. Rollback failure and crash recovery still require target-host integration testing.
+
+## Public certificate inventory (milestone 3, step 1)
+
+Open Certificaten and import a public PEM chain or single DER certificate (max 256 KiB and 16 certificates). PEM chains should be leaf-to-root. The UI displays subject, issuer, validity dates, CA indication, SHA-256 fingerprint, serial and adjacent signature checks. These are inspection checks only, not a PKIX trust decision or revocation check. Rename or delete a bundle; to replace certificate bytes import a new bundle. No private keys, PKCS#12, trust assignment, EAP configuration or runtime activation in this step. Existing RADIUS versions are unchanged. Rebuild only the UI image. Test with synthetic certificates; Python test dependencies also require cryptography >= 42.

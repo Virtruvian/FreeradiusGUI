@@ -17,3 +17,5 @@ Dashboard live health reported visible on ARM64. Step 4 adds immutable candidate
 Candidate generation and deduplication reported successful on ARM64. Step 5 adds isolated per-version syntax validation from the UI; target-host tests pending. Activation and rollback remain pending.
 
 Per-version GUI syntax validation reported successful on ARM64. Step 6 adds isolated version activation, runtime revalidation, automatic recovery on failed activation, persisted active state and manual reactivation of older valid versions. Target-host verification and failure-path tests pending.
+
+User reported activation and rollback working on ARM64. Forced activation failure, crash recovery and positive runtime authentication remain separate tests. Milestone 3 step 1 adds a public X.509 inventory and adjacent signature inspection; no EAP trust assignment or private-key support yet.

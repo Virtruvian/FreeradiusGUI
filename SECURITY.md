@@ -13,3 +13,5 @@ The optional runtime is isolated with network_mode none and no published ports. 
 Dashboard telemetry uses a distinct named volume, read-only on the UI. The runtime publishes a fixed status enum and timestamp only; no secrets, request details, or Docker socket. Heartbeat health is not proof of production authentication or configuration activation.
 
 Candidate snapshots contain the exact generated files and credential records in the existing private SQLite volume. They are sensitive, retained indefinitely in this prototype, and must not be exported to Git or public logs. HTTP responses expose only redacted previews, diffs and metadata. No runtime access is granted by snapshot creation. Production encryption, retention and deletion policies are pending.
+
+The isolated validation worker has no network and no runtime/database mounts. A dedicated Unix socket accepts only bounded generated client/PAP syntax; it does not accept arbitrary configuration directives. The worker retains the last candidate in its private container filesystem. Results contain no raw diagnostics or secrets. Validation is historical and never authorizes activation by itself.

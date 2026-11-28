@@ -10,6 +10,7 @@ services:
     volumes:
       - ui-data:/data
       - radius-status:/run/freeradiusui-status:ro
+      - validation-socket:/run/freeradiusui-validation
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -20,6 +21,17 @@ services:
     profiles: [tools]
     network_mode: none
     stdin_open: true
+    security_opt:
+      - no-new-privileges:true
+  validation:
+    image: freeradiusui-validator:latest
+    pull_policy: never
+    profiles: [tools]
+    network_mode: none
+    entrypoint: ["python3", "/usr/local/bin/validation-worker.py"]
+    volumes:
+      - validation-socket:/run/freeradiusui-validation
+    restart: unless-stopped
     security_opt:
       - no-new-privileges:true
   radius:
@@ -42,3 +54,4 @@ services:
 volumes:
   ui-data:
   radius-status:
+  validation-socket:

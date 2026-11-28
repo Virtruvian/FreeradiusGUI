@@ -118,3 +118,23 @@ def test_config_versions(api):
         assert secret1 in snapshot['files']['clients.conf'] and secret2 not in snapshot['files']['clients.conf']
         h=snapshot['users'][0]['password_hash']
         assert h in snapshot['files']['authorize'] and h not in str(first)
+
+def test_candidate_validation(api,monkeypatch):
+    import validation_client
+    v=api.post('/api/config/versions').json()['version']
+    ident=v['id']
+    def fake(files):
+        assert set(files)=={'clients.conf','authorize'}
+        return 'valid','3.2.7'
+    monkeypatch.setattr(validation_client,'validate_files',fake)
+    assert api.post(f'/api/config/versions/{ident}/validate',headers={'X-CSRF-Token':'wrong'}).status_code==403
+    result=api.post(f'/api/config/versions/{ident}/validate').json()
+    assert result['status']=='valid' and result['engine']=='3.2.7'
+    assert result['preview']==v['preview'] and result['diff']==v['diff']
+    assert api.get('/api/config/versions').json()['versions'][0]['status']=='valid'
+    def unavailable(files):
+        raise OSError('private worker detail')
+    monkeypatch.setattr(validation_client,'validate_files',unavailable)
+    r=api.post(f'/api/config/versions/{ident}/validate')
+    assert r.status_code==503 and 'private worker detail' not in r.text
+    assert api.get(f'/api/config/versions/{ident}').json()['status']=='valid'

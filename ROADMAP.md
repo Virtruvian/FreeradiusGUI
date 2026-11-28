@@ -13,3 +13,5 @@ Keep each milestone small. No clustering, full NAC or multi-tenancy in the initi
 ARM64 synthetic PAP baseline and database-backed isolated export tests reported successful. Milestone 2 step 2 adds an optional persistent isolated runtime with a fail-closed startup and a live rejection health probe (reported healthy on ARM64). Step 3 adds read-only dashboard health telemetry and stale detection; target-host verification pending. Versioned activation and rollback remain pending.
 
 Dashboard live health reported visible on ARM64. Step 4 adds immutable candidate snapshots and redacted comparison against the previous candidate. Candidate validation and activation/rollback are still pending.
+
+Candidate generation and deduplication reported successful on ARM64. Step 5 adds isolated per-version syntax validation from the UI; target-host tests pending. Activation and rollback remain pending.

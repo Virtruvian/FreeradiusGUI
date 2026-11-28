@@ -56,13 +56,13 @@ setInterval(pollRadiusHealth,15000);
 let configRequest=0;
 function renderConfig(root){
   const requestId=++configRequest;
-  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 1 van 3 · genereren en vergelijken</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van de huidige RADIUS-clients en ingeschakelde lokale gebruikers. VLANs zijn nog alleen een catalogus. Genereren wijzigt de draaiende RADIUS-service niet.</p><span class="tag">NIET GEVALIDEERD · GEEN ACTIVATIE</span></div><div class="card"><h2>Configuratiehistorie</h2><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 2 van 3 · genereren en valideren</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van de huidige RADIUS-clients en ingeschakelde lokale gebruikers. VLANs zijn nog alleen een catalogus. Genereren wijzigt de draaiende RADIUS-service niet.</p><span class="tag">KANDIDATEN · GEEN ACTIVATIE</span></div><div class="card"><h2>Configuratiehistorie</h2><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
   $('generate-version').onclick=async()=>{
     const button=$('generate-version');button.disabled=true;
     try{
       const data=await api('/api/config/versions','POST',{});
       if(page!=='Configuratie'||requestId!==configRequest)return;
-      message(data.created?'Kandidaatversie '+data.version.id+' opgeslagen. Nog niet gevalideerd.':'Geen wijzigingen: bestaande kandidaatversie '+data.version.id+'.');
+      message(data.created?'Kandidaatversie '+data.version.id+' opgeslagen.':'Geen wijzigingen: bestaande kandidaatversie '+data.version.id+'.');
       await loadVersions(requestId);
       if(page==='Configuratie'&&requestId===configRequest)showVersion(data.version);
     }catch(e){if(page==='Configuratie'&&requestId===configRequest)message(e.message,true)}
@@ -75,7 +75,7 @@ async function loadVersions(requestId){
     const data=await api('/api/config/versions');
     if(page!=='Configuratie'||requestId!==configRequest||!$('version-list'))return;
     const target=$('version-list');
-    target.innerHTML=data.versions.length?`<div class="tablewrap"><table><thead><tr><th>Versie</th><th>Aangemaakt</th><th>Clients</th><th>Gebruikers</th><th>Status</th><th></th></tr></thead><tbody>${data.versions.map(v=>`<tr><td>v${v.id}</td><td>${esc(new Date(v.created_at).toLocaleString())}</td><td>${v.clients}</td><td>${v.users}</td><td>Niet gevalideerd</td><td><button class="small secondary" data-version="${v.id}">Bekijken</button></td></tr>`).join('')}</tbody></table></div>`:'Nog geen kandidaatversies.';
+    target.innerHTML=data.versions.length?`<div class="tablewrap"><table><thead><tr><th>Versie</th><th>Aangemaakt</th><th>Clients</th><th>Gebruikers</th><th>Status</th><th></th></tr></thead><tbody>${data.versions.map(v=>`<tr><td>v${v.id}</td><td>${esc(new Date(v.created_at).toLocaleString())}</td><td>${v.clients}</td><td>${v.users}</td><td>${esc(validationLabel(v.status))}</td><td><button class="small secondary" data-version="${v.id}">Bekijken</button></td></tr>`).join('')}</tbody></table></div>`:'Nog geen kandidaatversies.';
     target.querySelectorAll('[data-version]').forEach(b=>b.onclick=async()=>{
       try{const version=await api('/api/config/versions/'+b.dataset.version);if(page==='Configuratie'&&requestId===configRequest)showVersion(version)}
       catch(e){if(page==='Configuratie'&&requestId===configRequest)message(e.message,true)}
@@ -84,7 +84,21 @@ async function loadVersions(requestId){
 }
 function showVersion(v){
   const target=$('version-detail');if(!target)return;
-  target.innerHTML=`<div class="card"><h2>Versie ${v.id} · wijzigingen</h2><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre></div>`;
+  target.innerHTML=`<div class="card"><div class="toolbar"><h2>Versie ${v.id} · wijzigingen</h2><button id="validate-version">Configuratie valideren</button></div><p><strong>${esc(validationLabel(v.status))}</strong>${v.checked_at?" · "+esc(new Date(v.checked_at).toLocaleString())+" · FreeRADIUS "+esc(v.engine):""}</p><p>Validatie controleert de syntaxis, niet de werking van authenticatie. Geen activatie.</p><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre></div>`;
+  const button=$('validate-version');
+  button.onclick=async()=>{
+    button.disabled=true;button.textContent='Valideren…';
+    const requestId=configRequest;
+    try{
+      const updated=await api('/api/config/versions/'+v.id+'/validate','POST',{});
+      if(page==='Configuratie'&&requestId===configRequest){
+        message(validationLabel(updated.status),updated.status!=='valid');
+        await loadVersions(requestId);
+        if(page==='Configuratie'&&requestId===configRequest&&$('validate-version')===button)showVersion(updated);
+      }
+    }catch(e){if(page==='Configuratie'&&requestId===configRequest)message(e.message,true)}
+    finally{button.disabled=false;button.textContent='Configuratie valideren';}
+  };
   const pre=target.querySelector('.config-diff');
   for(const line of v.diff.split('\n')){
     const span=document.createElement('span');span.textContent=line+'\n';
@@ -93,3 +107,5 @@ function showVersion(v){
     pre.append(span);
   }
 }
+
+function validationLabel(status){return ({valid:'Syntax geldig',invalid:'Validatie mislukt',unvalidated:'Niet gevalideerd'})[status]||'Status onbekend';}

@@ -10,6 +10,9 @@ def init_versions(conn):
         payload TEXT NOT NULL,
         diff TEXT NOT NULL
     )''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS config_validation (
+        version_id INTEGER PRIMARY KEY, status TEXT NOT NULL, engine TEXT NOT NULL, checked_at TEXT NOT NULL
+    )''')
 
 def capture(conn, render_clients, render_users):
     clients = [dict(r) for r in conn.execute('SELECT name,address,secret FROM clients ORDER BY name')]
@@ -51,10 +54,21 @@ def redacted_diff(old, new):
 def summary(row):
     p=json.loads(row['payload'])
     return {'id':row['id'],'created_at':row['created_at'],
-            'status':'unvalidated','clients':len(p['clients']),'users':len(p['users'])}
+            'status':row['validation_status'] or 'unvalidated', 'engine':row['engine'], 'checked_at':row['checked_at'], 'clients':len(p['clients']),'users':len(p['users'])}
+
+VERSION_SELECT = ('SELECT v.*, q.status AS validation_status, q.engine, q.checked_at '
+                  'FROM config_versions v LEFT JOIN config_validation q ON q.version_id=v.id ')
+
+def get_version(conn, ident):
+    return conn.execute(VERSION_SELECT+'WHERE v.id=?',(ident,)).fetchone()
 
 def list_versions(conn, limit=50):
-    return [summary(r) for r in conn.execute('SELECT * FROM config_versions ORDER BY id DESC LIMIT ?', (limit,))]
+    return [summary(r) for r in conn.execute(VERSION_SELECT+'ORDER BY v.id DESC LIMIT ?', (limit,))]
+
+def record_validation(conn, ident, status, engine):
+    conn.execute('INSERT INTO config_validation VALUES(?,?,?,?) ON CONFLICT(version_id) DO UPDATE SET status=excluded.status, engine=excluded.engine, checked_at=excluded.checked_at',
+                 (ident,status,engine,datetime.now(timezone.utc).isoformat(timespec='seconds')))
+    return version_detail(get_version(conn,ident))
 
 def version_detail(row):
     p=json.loads(row['payload'])
@@ -64,11 +78,11 @@ def create_version(conn, render_clients, render_users):
     # Caller holds an immediate SQLite transaction so the read and insert
     # refer to the same draft, even when two admins submit simultaneously.
     new=capture(conn,render_clients,render_users)
-    previous=conn.execute('SELECT * FROM config_versions ORDER BY id DESC LIMIT 1').fetchone()
+    previous=conn.execute(VERSION_SELECT+'ORDER BY v.id DESC LIMIT 1').fetchone()
     old=json.loads(previous['payload']) if previous else None
     if old == new:
         return version_detail(previous),False
     cur=conn.execute('INSERT INTO config_versions(created_at,payload,diff) VALUES(?,?,?)',
         (datetime.now(timezone.utc).isoformat(timespec='seconds'),json.dumps(new,ensure_ascii=True,sort_keys=True),redacted_diff(old,new)))
-    row=conn.execute('SELECT * FROM config_versions WHERE id=?',(cur.lastrowid,)).fetchone()
+    row=get_version(conn,cur.lastrowid)
     return version_detail(row),True

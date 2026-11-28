@@ -11,6 +11,10 @@ from fastapi.responses import JSONResponse
 from local_users import LocalUser, user_values, render_users
 from radius_status import read_status
 import config_versions
+import validation_client
+import json
+from threading import Lock
+validation_lock = Lock()
 
 DB = os.getenv('UI_DB', '/data/ui.sqlite3')
 STATIC = Path(__file__).parent / 'static'
@@ -100,7 +104,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.3', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.4', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -195,7 +199,7 @@ def config_history():
 @app.get('/api/config/versions/{ident}', dependencies=[Depends(auth)])
 def config_detail(ident:int):
     with db() as c:
-        row=c.execute('SELECT * FROM config_versions WHERE id=?',(ident,)).fetchone()
+        row=config_versions.get_version(c,ident)
         if row is None:
             raise HTTPException(404,'Kandidaatversie niet gevonden.')
         return config_versions.version_detail(row)
@@ -206,3 +210,22 @@ def config_create():
         c.execute('BEGIN IMMEDIATE')
         version,created=config_versions.create_version(c,render_clients,render_users)
         return {'created':created,'version':version}
+
+@app.post('/api/config/versions/{ident}/validate', dependencies=[Depends(write)])
+def config_validate(ident:int):
+    if not validation_lock.acquire(blocking=False):
+        raise HTTPException(409,'Er loopt al een validatie.')
+    try:
+        with db() as c:
+            row=config_versions.get_version(c,ident)
+            if row is None:
+                raise HTTPException(404,'Kandidaatversie niet gevonden.')
+            files=json.loads(row['payload'])['files']
+        try:
+            status,engine=validation_client.validate_files(files)
+        except (OSError,ValueError):
+            raise HTTPException(503,'Validator niet beschikbaar of time-out. Geen nieuwe uitslag opgeslagen.') from None
+        with db() as c:
+            return config_versions.record_validation(c,ident,status,engine)
+    finally:
+        validation_lock.release()

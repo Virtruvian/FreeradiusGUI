@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.2.0-dev.3
+# FreeradiusUI — v0.2.0-dev.4
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -90,3 +90,16 @@ Open the dashboard. The RADIUS-service card should display Online (test) after a
 On Configuratie, select Kandidaat genereren. The UI stores an immutable snapshot of the generated clients.conf and authorize files, the underlying enabled account/client records and a redacted diff against the previous saved candidate. Repeated generation without changes returns the same version. Secret-only rotations are flagged without displaying the values. The last 50 candidates are listed; all stored versions remain in the database. VLAN catalog entries do not yet affect RADIUS files. Candidates are explicitly unvalidated and inactive; the runtime is not modified. No activation or rollback API is available yet. Snapshots contain sensitive credential material and are stored in the existing private SQLite volume; production encryption and retention are pending.
 
 Update only the UI image; the isolated radius service remains running. Verify generation, repeated generation, a draft change, another candidate, and read-only review of the earlier candidate. Never use real credentials in this prototype.
+
+## Validate a saved candidate (milestone 2, step 5)
+
+Build the UI and validator images, then start the isolated validation service (no ports, no Docker socket, no runtime mount):
+
+```sh
+sudo docker compose build ui
+sudo docker compose --profile tools build validator
+sudo docker compose --profile tools up -d --no-deps ui validation
+sudo docker compose --profile tools ps -a
+```
+
+Open Configuratie, select a saved version with Bekijken, and click Configuratie valideren. The worker accepts only the generated clients/PAP grammar over a dedicated Unix socket owned by UI UID 10001, checks the exact saved files with freeradius -XC in its own container, and returns a fixed status and package version. Errors suppress raw output to avoid credential leakage. The result is stored separately from the immutable candidate. No runtime is restarted or changed. A previous successful syntax result is historical and does not guarantee validity on another package version or with future runtime-only settings; activation must revalidate against its own runtime. No activation/rollback or functional EAP tests yet. The validator image and runtime image may differ until the runtime is explicitly recreated; engine version is displayed. The validation service holds the most recently tested files in its private container filesystem; use only synthetic data. Stop it with sudo docker compose --profile tools stop validation.

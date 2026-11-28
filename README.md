@@ -7,9 +7,7 @@ A lightweight FreeRADIUS management UI. **Development prototype only.** Local PA
 Clone this repository on a Linux host with Docker and Compose. From the repository directory:
 
 ```sh
-umask 077
-test -e .env || printf 'UI_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env
-chmod 600 .env
+(umask 077; test -e .env || printf 'UI_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env; chmod 600 .env)
 sudo docker compose up -d --build ui
 sudo docker compose ps
 ```
@@ -54,3 +52,7 @@ echo "Exitcodes: ${PIPESTATUS[*]}"
 ```
 
 Rebuild both UI and validator images after updating the repository. Expected: known password accepted, wrong password and unknown user rejected, both exit codes 0. No hashes or passwords should appear in output. The test only checks PAP; salted SHA-512 crypt hashes do not support MSCHAPv2 and are not a production password storage decision. No live config changes.
+
+## Troubleshooting image permissions
+
+The UI runs as UID 10001, not root. The Dockerfile normalizes source directory/file permissions and checks imports, static asset readability and synthetic password hashing during the build as that user. Scope `umask 077` to secret creation in a subshell, not the entire interactive shell. If updating from an earlier failing build, pull the fixed revision and rebuild only `ui`; keep the data volume and `.env` intact. Check `docker compose ps -a`, UI logs and HTTP 401 on loopback.

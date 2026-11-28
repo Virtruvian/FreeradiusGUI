@@ -156,7 +156,9 @@ let certificateRequest=0;
 const certStatus={current:'Binnen geldigheid',expiring:'Verloopt binnenkort',expired:'Verlopen',not_yet_valid:'Nog niet geldig'};
 async function renderCertificates(root){
   const token=++certificateRequest;
-  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Certificaten en ketens</h2><span class="muted">Publieke X.509-inventaris</span></div><button id="cert-add">+ Importeren</button></div><p>Importeer een PEM-bundel of een DER-certificaat. Voor een keten: servercertificaat eerst, daarna de uitgevende CA's. Importeren stelt nog geen vertrouwen in en wijzigt de actieve RADIUS-configuratie niet.</p><span class="tag">PUBLIEKE INVENTARIS · GEEN EAP-ACTIVATIE</span></div><div id="cert-list" class="card">Certificaten ophalen…</div><div class="card"><div class="toolbar"><div><h2>Serveridentiteiten</h2><span class="muted">Certificaat + bijbehorende privésleutel</span></div><button id="identity-add">+ Importeren</button></div><p>Importeer PFX/P12 of een certificaatbundel met een afzonderlijke PEM-sleutel. Sleutels worden versleuteld opgeslagen, niet geëxporteerd en nog niet actief gebruikt.</p><div id="identity-list">Serveridentiteiten ophalen…</div></div>`;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Certificaten en ketens</h2><span class="muted">Publieke X.509-inventaris</span></div><button id="cert-add">+ Importeren</button></div><p>Importeer een PEM-bundel of een DER-certificaat. Voor een keten: servercertificaat eerst, daarna de uitgevende CA's. Importeren stelt nog geen vertrouwen in en wijzigt de actieve RADIUS-configuratie niet.</p><span class="tag">PUBLIEKE INVENTARIS · GEEN EAP-ACTIVATIE</span></div><div id="cert-list" class="card">Certificaten ophalen…</div><div class="card"><div class="toolbar"><div><h2>Serveridentiteiten</h2><span class="muted">Certificaat + bijbehorende privésleutel</span></div><button id="identity-add">+ Importeren</button></div><p>Importeer PFX/P12 of een certificaatbundel met een afzonderlijke PEM-sleutel. Sleutels worden versleuteld opgeslagen, niet geëxporteerd en nog niet actief gebruikt.</p><div id="identity-list">Serveridentiteiten ophalen…</div></div><div class="card"><div class="toolbar"><div><h2>Certificaataanvragen (CSR)</h2><span class="muted">Openstaande aanvragen</span></div><button id="csr-add">+ CSR genereren</button></div><p>Genereer een aanvraag, download deze en importeer het door je CA ondertekende servercertificaat. De privésleutel blijft in de kluis.</p><div id="csr-list">Aanvragen ophalen…</div></div>`;
+  $('csr-add').onclick=()=>editCSR();
+  loadCSRs(token);
   $('identity-add').onclick=()=>editIdentity();
   loadIdentities(token);
   $('cert-add').onclick=()=>editCertificate();
@@ -235,6 +237,32 @@ function editIdentity(record){
       $('modal').close();$('fields').replaceChildren();
       if(page==='Certificaten'){render();message(record?'Naam gewijzigd.':'Serveridentiteit geïmporteerd. Nog niet actief.');}
     }catch(e){if($('identity-password'))$('identity-password').value='';if(page==='Certificaten')message(e.message,true);alert(e.message)}
+    finally{button.disabled=false;}
+  };
+  $('modal').showModal();
+}
+
+async function loadCSRs(token){
+  try{
+    const data=await api('/api/csr-requests');
+    if(page!=='Certificaten'||token!==certificateRequest)return;
+    const target=$('csr-list');
+    target.innerHTML=data.requests.length?data.requests.map(r=>`<div class="cert-entry"><strong>${esc(r.name)} · ${esc(r.common_name)}</strong><p class="muted">${esc(r.algorithm.toUpperCase())} · SAN: ${esc(r.dns_names.join(', '))}</p><p class="health-pending">Wacht op ondertekend certificaat</p><div><a class="small csr-download" href="/api/csr-requests/${r.id}/download">CSR downloaden</a> <button class="small secondary" data-csr-complete="${r.id}">Certificaat importeren</button> <button class="small danger" data-csr-delete="${r.id}">Verwijder</button></div></div>`).join(''):'Geen openstaande aanvragen.';
+    target.querySelectorAll('[data-csr-complete]').forEach(b=>b.onclick=()=>editCSR(data.requests.find(r=>r.id===Number(b.dataset.csrComplete))));
+    target.querySelectorAll('[data-csr-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Aanvraag inclusief privésleutel verwijderen?'))return;try{await api('/api/csr-requests/'+b.dataset.csrDelete,'DELETE');if(page==='Certificaten'){render();message('Aanvraag verwijderd.')}}catch(e){if(page==='Certificaten')message(e.message,true)}});
+  }catch(e){if(page==='Certificaten'&&token===certificateRequest)$('csr-list').textContent=e.message}
+}
+function editCSR(record){
+  $('modal-title').textContent=record?'Ondertekend certificaat importeren':'CSR genereren';
+  $('fields').innerHTML=record?`<p>${esc(record.common_name)} · ${esc(record.name)}</p><label for="csr-file">Servercertificaat / PEM-keten (server eerst)</label><input id="csr-file" type="file" accept=".pem,.crt,.cer,.der" required><p class="muted">De bijbehorende sleutel is al opgeslagen.</p>`:`<label for="csr-name">Naam</label><input id="csr-name" maxlength="80" required><label for="csr-cn">Common Name (FQDN)</label><input id="csr-cn" placeholder="radius.example.test" maxlength="64" required><label for="csr-san">Extra DNS-namen (komma-gescheiden)</label><input id="csr-san" placeholder="radius2.example.test" maxlength="2048"><label for="csr-algorithm">Sleuteltype</label><select id="csr-algorithm"><option value="rsa2048">RSA 2048</option><option value="rsa3072" selected>RSA 3072</option><option value="rsa4096">RSA 4096</option><option value="ec256">ECDSA P-256</option><option value="ec384">ECDSA P-384</option></select><p class="muted">De Common Name wordt automatisch opgenomen als SAN. De sleutel blijft versleuteld in FreeradiusUI.</p>`;
+  $('editor').onsubmit=async e=>{
+    e.preventDefault();const button=$('editor').querySelector('[type=submit]');button.disabled=true;
+    try{
+      if(record)await api('/api/csr-requests/'+record.id+'/complete','POST',{data:await identityFile('csr-file')});
+      else await api('/api/csr-requests','POST',{name:$('csr-name').value,common_name:$('csr-cn').value,dns_names:$('csr-san').value.split(',').map(s=>s.trim()).filter(Boolean),algorithm:$('csr-algorithm').value});
+      $('modal').close();$('fields').replaceChildren();
+      if(page==='Certificaten'){render();message(record?'Serveridentiteit voltooid. Nog niet actief.':'CSR aangemaakt. Download de aanvraag om deze te laten ondertekenen.');}
+    }catch(e){alert(e.message)}
     finally{button.disabled=false;}
   };
   $('modal').showModal();

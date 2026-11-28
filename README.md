@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.3.0-dev.2
+# FreeradiusUI — v0.3.0-dev.3
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -128,3 +128,7 @@ Open Certificaten and import a public PEM chain or single DER certificate (max 2
 ## Server identities (milestone 3, step 2)
 
 Import PFX/P12 or a certificate (PEM chain or DER) and one PEM private key from Certificaten > Serveridentiteiten. Each file is limited to 256 KiB. RSA 2048–8192 and NIST P-256/P-384/P-521 are supported. CA private keys, mismatched keys, unrelated or ambiguous chains, and incompatible explicit EKUs are rejected. Partial chains are allowed; this is not trust validation. Private key material is encrypted with Fernet in SQLite; the encryption key is generated in the separate identity-keys Docker volume, mode 0600. Both volumes must be backed up securely; a lost encryption key cannot be recreated for existing identities. This protects a database-only copy, not a compromised UI or Docker host. Import passwords are not stored. No key download, CSR, certificate trust assignment or EAP activation yet. Rebuild only UI; keep existing volumes.
+
+## Certificate requests (milestone 3, step 3)
+
+Under Certificaten > Certificaataanvragen (CSR), create an RSA or EC server request with a DNS common name and optional extra DNS SANs. Download the public CSR and have a CA sign it; upload a leaf certificate or leaf-first PEM chain to the pending request. Completion requires all requested DNS SANs, explicit serverAuth EKU, matching key and acceptable server certificate/chain. Additional DNS names may be present. The pending request is removed only after the new server identity has been stored in the same transaction. The encrypted pending key uses the existing identity-keys volume. No private-key download, CA signing, trust assignment, PKIX path validation or EAP activation. Rebuild only UI. Use synthetic data.

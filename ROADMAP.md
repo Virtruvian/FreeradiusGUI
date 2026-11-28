@@ -21,3 +21,5 @@ Per-version GUI syntax validation reported successful on ARM64. Step 6 adds isol
 User reported activation and rollback working on ARM64. Forced activation failure, crash recovery and positive runtime authentication remain separate tests. Milestone 3 step 1 adds a public X.509 inventory and adjacent signature inspection; no EAP trust assignment or private-key support yet.
 
 Public certificate import reported successful on ARM64. Step 2 adds encrypted server identity import (PKCS#12 and PEM), matching and chain ordering. CSR and EAP integration remain pending.
+
+PKCS#12 import with a two-certificate chain reported successful on ARM64. Step 3 adds CSR creation, download and completion with a signed certificate. EAP trust assignment remains pending.

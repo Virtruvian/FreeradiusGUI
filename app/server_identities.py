@@ -43,7 +43,8 @@ def vault(conn,create=False):
         try:
             fd=os.open(KEY_FILE,os.O_RDONLY|os.O_NOFOLLOW)
         except FileNotFoundError:
-            if not create or conn.execute('SELECT 1 FROM server_identities LIMIT 1').fetchone():
+            if (not create or conn.execute('SELECT 1 FROM server_identities LIMIT 1').fetchone()
+                    or conn.execute('SELECT 1 FROM csr_requests LIMIT 1').fetchone()):
                 raise ValueError('Missing encryption key')
             fd,tmp=tempfile.mkstemp(prefix='.identity.',dir=KEY_FILE.parent)
             try:

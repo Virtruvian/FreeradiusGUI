@@ -232,3 +232,43 @@ def test_server_identity(api,tmp_path,monkeypatch):
     assert api.post('/api/server-identities',json={**payload,'name':'Missing vault'}).status_code==503
     assert not si.KEY_FILE.exists()
     assert api.delete(f'/api/server-identities/{ident}').status_code==200
+
+def test_csr_lifecycle(api,tmp_path,monkeypatch):
+    import base64
+    import server_identities as si
+    from datetime import datetime,timedelta,timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes,serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.oid import ExtendedKeyUsageOID
+    monkeypatch.setattr(si,'KEY_FILE',tmp_path/'identity.key')
+    body={'name':'CSR lab','common_name':'radius.example.test','dns_names':['radius2.example.test'],'algorithm':'ec256'}
+    assert api.post('/api/csr-requests',json={**body,'common_name':'*.example.test'}).status_code==422
+    assert api.post('/api/csr-requests',json=body,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    r=api.post('/api/csr-requests',json=body)
+    assert r.status_code==201
+    ident=r.json()['id']
+    path=f'/api/csr-requests/{ident}'
+    assert 'encrypted_key' not in r.text
+    download=api.get(path+'/download')
+    assert download.status_code==200 and b'PRIVATE KEY' not in download.content
+    csr=x509.load_pem_x509_csr(download.content)
+    assert csr.is_signature_valid
+    assert api.get(path+'/download',auth=('admin','wrong')).status_code==401
+    ca=ec.generate_private_key(ec.SECP256R1())
+    now=datetime.now(timezone.utc)
+    def sign(pub,names):
+        cert=(x509.CertificateBuilder().subject_name(csr.subject).issuer_name(csr.subject)
+              .public_key(pub).serial_number(42).not_valid_before(now-timedelta(days=1))
+              .not_valid_after(now+timedelta(days=30)).add_extension(x509.BasicConstraints(ca=False,path_length=None),True)
+              .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]),False)
+              .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False).sign(ca,hashes.SHA256()))
+        return {'data':base64.b64encode(cert.public_bytes(serialization.Encoding.PEM)).decode()}
+    names=r.json()['dns_names']
+    assert api.post(path+'/complete',json=sign(ca.public_key(),names)).status_code==422
+    assert api.post(path+'/complete',json=sign(csr.public_key(),names[:1])).status_code==422
+    assert len(api.get('/api/csr-requests').json()['requests'])==1
+    assert api.post(path+'/complete',json=sign(csr.public_key(),names)).status_code==200
+    assert api.get('/api/csr-requests').json()['requests']==[]
+    assert api.get('/api/server-identities').json()['identities'][0]['name']=='CSR lab'
+    assert api.get(path+'/download').status_code==404

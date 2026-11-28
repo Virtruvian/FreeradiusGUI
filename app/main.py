@@ -15,6 +15,8 @@ import validation_client
 import activation_client
 import certificates
 import server_identities
+import csr_requests
+from fastapi.responses import Response
 import json
 from threading import Lock
 validation_lock = Lock()
@@ -39,6 +41,7 @@ def db():
         config_versions.init_versions(conn)
         certificates.init_certificates(conn)
         server_identities.init_identities(conn)
+        csr_requests.init_requests(conn)
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -109,7 +112,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.3.0-dev.2', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.3.0-dev.3', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -354,4 +357,42 @@ def identity_delete(ident:int):
     with db() as c:
         if not c.execute('DELETE FROM server_identities WHERE id=?',(ident,)).rowcount:
             raise HTTPException(404,'Serveridentiteit niet gevonden.')
+    return {'ok':True}
+
+@app.get('/api/csr-requests', dependencies=[Depends(auth)])
+def csr_list():
+    with db() as c:
+        return {'requests':[csr_requests.describe(r) for r in c.execute('SELECT * FROM csr_requests ORDER BY id DESC')]}
+
+@app.post('/api/csr-requests', dependencies=[Depends(write)], status_code=201)
+def csr_create(item:csr_requests.CSRInput):
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return csr_requests.create(c,item)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Naam van aanvraag bestaat al.') from None
+
+@app.get('/api/csr-requests/{ident}/download', dependencies=[Depends(auth)])
+def csr_download(ident:int):
+    with db() as c:
+        row=c.execute('SELECT csr FROM csr_requests WHERE id=?',(ident,)).fetchone()
+        if row is None: raise HTTPException(404,'Certificaataanvraag niet gevonden.')
+        return Response(row['csr'],media_type='application/pkcs10',
+                        headers={'Content-Disposition':f'attachment; filename="radius-request-{ident}.csr"'})
+
+@app.post('/api/csr-requests/{ident}/complete', dependencies=[Depends(write)])
+def csr_complete(ident:int,item:csr_requests.CompleteInput):
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return csr_requests.complete(c,ident,item)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Naam van serveridentiteit bestaat al; hernoem deze eerst.') from None
+
+@app.delete('/api/csr-requests/{ident}', dependencies=[Depends(write)])
+def csr_delete(ident:int):
+    with db() as c:
+        if not c.execute('DELETE FROM csr_requests WHERE id=?',(ident,)).rowcount:
+            raise HTTPException(404,'Certificaataanvraag niet gevonden.')
     return {'ok':True}

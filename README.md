@@ -209,3 +209,13 @@ GUI activation was reported successful on ARM64. To verify actual authentication
 bash scripts/test-active-eap.sh "$LAB" blabla.intra 100
 ```
 The host-admin-only test streams exactly seven synthetic fixture files into runtime tmpfs, uses the existing loopback health client, and forwards EAP traffic over a temporary loopback UDP relay. It verifies response authenticators and final RADIUS VLAN attributes from received packets, plus eapol_test success/failure; the active version/digest must match before and after. No daemon restart, new ports, key export, UI changes or image rebuild. For a saved deny-policy candidate, activate it explicitly and use the argument deny; then restore the validated allow candidate and test 100. Restart persistence can be tested separately using docker compose --profile runtime restart radius, waiting until healthy and repeating the test. No raw logs or secrets emitted. Target-host wire tests pending. Physical NAS VLAN enforcement, forced-failure recovery and production trust/revocation remain pending.
+
+## PEAP-MSCHAPv2 functional baseline (v0.5.0 development, step 1)
+
+The ARM64 active EAP-TLS wire test, restart persistence and manual rollback from v3 to PAP v2 and reactivation of v3 were reported successful. Forced-failure recovery, positive PAP verification during rollback and production trust/revocation remain open. The next step is a separate PEAP-only lab using the already selected synthetic server certificate, explicit supplicant CA and DNS verification, TLS 1.2, a fixed inner EAP-MSCHAPv2 server and a random temporary synthetic password. No AD, no stored local-account changes and no production password material. Existing SHA512-crypt PAP hashes cannot be used directly for MSCHAPv2. From the project directory:
+
+```bash
+sudo docker compose --profile tools build validator
+bash scripts/test-peap-lab.sh "$LAB" "WiFi EAP-TLS" blabla.intra
+```
+Expect correct credentials accepted, wrong password and unknown identity rejected, and a final positive control. All four must receive actual final outer replies. The test only mounts the public supplicant root; the server identity is piped directly into a network-none disposable container and generated files/logs stay in tmpfs. No running containers recreated or AD packages installed. Target-host verification pending. Next: opt-in Samba/Winbind domain member, discovery and connectivity checks, join with transient credentials, persisted protected machine account and AD-group authorization. PEAP is legacy and requires strict server certificate validation; prefer EAP-TLS where available.

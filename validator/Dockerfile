@@ -23,4 +23,7 @@ COPY eap-lab.py /usr/local/bin/eap-lab.py
 RUN chmod 0644 /usr/local/bin/eap-lab.py && python3 -m py_compile /usr/local/bin/eap-lab.py \
     && python3 -c "import runpy; runpy.run_path('/usr/local/bin/eap-lab.py')" \
     && command -v eapol_test
+COPY peap-lab.py /usr/local/bin/peap-lab.py
+RUN chmod 0644 /usr/local/bin/peap-lab.py && python3 -m py_compile /usr/local/bin/peap-lab.py \
+    && python3 -c "import runpy; runpy.run_path('/usr/local/bin/peap-lab.py')"
 ENTRYPOINT ["/usr/local/bin/validate"]

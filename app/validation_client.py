@@ -18,6 +18,8 @@ def validate_files(files):
     result=json.loads(reply)
     if not isinstance(result,dict) or result.get('status') not in ('valid','invalid'):
         raise ValueError('Validation unavailable')
+    if files.get('action')=='combined_eap_check' and result.get('scope')!='combined_eap_check':
+        raise ValueError('Combined validator upgrade required')
     engine=result.get('engine')
     if not isinstance(engine,str) or not re.fullmatch(r'[A-Za-z0-9.+:~_-]{1,100}',engine):
         raise ValueError('Invalid engine version')

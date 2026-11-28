@@ -8,6 +8,7 @@ import re
 import runpy
 import socketserver
 import subprocess
+import tempfile
 
 MAX_REQUEST = 1024 * 1024
 SOCKET = Path('/run/freeradiusui-validation/validate.sock')
@@ -74,22 +75,56 @@ def validate(files):
         return 'error'
     return 'valid' if p.returncode==0 else 'invalid'
 
+def validate_combined(request):
+    if set(request)!={'action','files','material','rules'} or not allowed(request['files']):
+        return 'invalid'
+    check=runpy.run_path('/usr/local/bin/eap-check.py')
+    policy=runpy.run_path('/usr/local/bin/eap-policy.py')
+    try:
+        chain,key,roots=check['material'](request['material'])
+        rendered=policy['render'](request['rules'])
+    except Exception:
+        return 'invalid'
+    ram=check['RAM']
+    if not ram.is_mount():
+        return 'error'
+    gid=grp.getgrnam('freerad').gr_gid
+    try:
+        with tempfile.TemporaryDirectory(prefix='combined-',dir=ram) as tmp:
+            conf=check['prepare_config'](Path(tmp),chain,key,roots,gid)
+            # Replace lab defaults with the exact saved PAP/client candidate.
+            for path,data in ((conf/'clients.conf',request['files']['clients.conf']),
+                              (conf/'mods-config/files/authorize',request['files']['authorize']),
+                              (conf/'sites-enabled/freeradiusui_eap_deny',rendered)):
+                check['write'](path,data.encode('utf-8'),gid)
+            p=subprocess.run(['freeradius','-XC','-d',str(conf)],stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+            return 'valid' if p.returncode==0 else 'invalid'
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return 'error'
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(5)
         status='error'
+        scope=None
         try:
             line=self.rfile.readline(MAX_REQUEST+1)
             if len(line)<=MAX_REQUEST and line.endswith(b'\n'):
                 request=json.loads(line)
                 if isinstance(request,dict) and request.get('action')=='eap_tls_check':
                     status=runpy.run_path('/usr/local/bin/eap-check.py')['validate'](request)
+                elif isinstance(request,dict) and request.get('action')=='combined_eap_check':
+                    scope='combined_eap_check'
+                    status=validate_combined(request)
                 else:
                     status=validate(request)
         except (OSError,ValueError,TypeError):
             pass
         try:
-            self.wfile.write(json.dumps({'status':status,'engine':ENGINE}).encode()+b'\n')
+            reply={'status':status,'engine':ENGINE}
+            if scope is not None:reply['scope']=scope
+            self.wfile.write(json.dumps(reply).encode()+b'\n')
         except OSError:
             pass
 

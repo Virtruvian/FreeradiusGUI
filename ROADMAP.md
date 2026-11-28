@@ -37,3 +37,5 @@ GUI network policy and simulation reported successful. Added typed policy render
 First GUI-policy EAP handshake succeeded but VLAN reply verification failed; extended the lab parser and safe VLAN diagnostics. Actual VLAN verification remains pending.
 
 ARM64 policy/VLAN lab reported all positive and negative checks passing, including higher-priority deny and recovery. Added encrypted immutable EAP-TLS candidate snapshots (one explicitly selected profile). Combined validation, activation and rollback pending; existing PAP flow unchanged.
+
+Added combined immutable EAP candidate syntax validation, protocol acknowledgement and browser timeout. Target-host verification pending. Schema 2 runtime activation and rollback remain blocked.

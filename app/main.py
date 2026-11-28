@@ -117,7 +117,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.4', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.5', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -243,9 +243,11 @@ def config_validate(ident:int):
             if row is None:
                 raise HTTPException(404,'Kandidaatversie niet gevonden.')
             payload=json.loads(row['payload'])
-            if payload['schema']!=1:
-                raise HTTPException(409,'EAP-kandidaatvalidatie is nog niet beschikbaar.')
-            files=payload['files']
+            snapshot=config_versions.unseal(c,payload)
+            if snapshot['schema']==2:
+                files=config_versions.combined_request(snapshot)
+            else:
+                files=snapshot['files']
         try:
             status,engine=validation_client.validate_files(files)
         except (OSError,ValueError):

@@ -359,7 +359,15 @@ def test_eap_drafts(api,tmp_path,monkeypatch):
         saved=config_versions.unseal(c,envelope)
         assert secret in saved['files']['clients.conf'] and 'BEGIN PRIVATE KEY' in saved['eap']['material']['private_key']
         assert saved['eap']['rules'][0]['vlan_id']==100
-    assert api.post(f'/api/config/versions/{sid}/validate').status_code==409
+    def combined(files):
+        assert files==config_versions.combined_request(saved)
+        return 'valid','3.2.7'
+    monkeypatch.setattr(validation_client,'validate_files',combined)
+    assert api.post(f'/api/config/versions/{sid}/validate',headers={'X-CSRF-Token':'wrong'}).status_code==403
+    result=api.post(f'/api/config/versions/{sid}/validate')
+    assert result.status_code==200 and result.json()['status']=='valid'
+    snap['version']=result.json()
+    assert secret not in result.text and 'BEGIN PRIVATE KEY' not in result.text
     assert api.get(f'/api/config/versions/{sid}/activation-preview').status_code==409
     assert api.post(f'/api/config/versions/{sid}/activate',json={'expected_version':0}).status_code==409
     assert api.post('/api/network-policies/simulate',json={**sim,'certificate_cn':'other'}).json()['decision']=='deny'

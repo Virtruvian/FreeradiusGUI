@@ -57,6 +57,13 @@ def redacted_diff(old, new):
                     lines.append(label+': '+name)
     return '\n'.join(lines) or 'Geen zichtbare wijzigingen.'
 
+def combined_request(snapshot):
+    request={'action':'combined_eap_check','files':snapshot['files'],
+             'material':snapshot['eap']['material'],'rules':snapshot['eap']['rules']}
+    if len(json.dumps(request,ensure_ascii=True).encode()+b'\n')>1024*1024:
+        raise HTTPException(422,'EAP-kandidaat is te groot voor de validator.')
+    return request
+
 def capture_eap(conn, snapshot, profile_id):
     profile=conn.execute('SELECT * FROM eap_profiles WHERE id=?',(profile_id,)).fetchone()
     if not profile:
@@ -82,6 +89,7 @@ def capture_eap(conn, snapshot, profile_id):
             'default_action':'deny','rules':rules}
     snapshot['schema']=2
     snapshot['eap']={'material':material,'rules':rules}
+    combined_request(snapshot)
     snapshot['preview']['eap']=json.dumps(public,ensure_ascii=True,sort_keys=True,indent=2)
     return snapshot
 

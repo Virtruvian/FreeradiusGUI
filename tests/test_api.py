@@ -1,0 +1,47 @@
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
+import main
+from fastapi.testclient import TestClient
+import pytest
+
+@pytest.fixture
+def api(tmp_path,monkeypatch):
+    monkeypatch.setattr(main,'DB',str(tmp_path/'test.db'))
+    monkeypatch.setenv('UI_ADMIN_PASSWORD','test-password-very-long')
+    with TestClient(main.app) as c:
+        c.auth=('admin','test-password-very-long')
+        c.headers['X-CSRF-Token']=main.TOKEN
+        yield c
+
+def test_clients(api):
+    r=api.post('/api/clients',json={'name':'AP-01','address':'192.0.2.1'})
+    assert r.status_code==201
+    secret=r.json()['secret']; ident=r.json()['id']
+    assert len(secret)==64
+    s=api.get('/api/state').json()
+    assert 'REDACTED' in s['preview'] and secret not in str(s)
+    assert api.put(f'/api/clients/{ident}',json={'name':'AP-02','address':'192.0.2.2'}).status_code==200
+    with main.db() as c:
+        raw=main.render_clients(c.execute('SELECT * FROM clients'),masked=False)
+        assert secret in raw and 'AP-02' in raw
+    assert api.delete(f'/api/clients/{ident}').status_code==200
+    assert api.get('/api/state').json()['clients']==[]
+
+def test_invalid_client(api):
+    for payload in [{'name':'bad }','address':'192.0.2.1'},{'name':'AP','address':'0.0.0.0/0'},{'name':'AP','address':'192.0.2.1','secret':'bad"\nconfiguration'}]:
+        assert api.post('/api/clients',json=payload).status_code==422
+
+def test_vlan(api):
+    assert api.post('/api/vlans',json={'id':100,'name':'Staff'}).status_code==201
+    assert api.post('/api/vlans',json={'id':100,'name':'Duplicate'}).status_code==409
+    assert api.post('/api/vlans',json={'id':4095,'name':'Invalid'}).status_code==422
+    assert api.put('/api/vlans/100',json={'id':101,'name':'Staff updated'}).status_code==200
+    assert api.get('/api/state').json()['vlans'][0]['id']==101
+    assert api.delete('/api/vlans/101').status_code==200
+
+def test_security(api):
+    assert api.get('/api/state',auth=('admin','wrong')).status_code==401
+    assert api.post('/api/vlans',headers={'X-CSRF-Token':'wrong'},json={'id':1,'name':'test'}).status_code==403
+    r=api.get('/')
+    assert r.status_code==200 and 'FreeradiusUI' in r.text and r.headers['Cache-Control']=='no-store'

@@ -1,0 +1,24 @@
+name: freeradiusui
+services:
+  ui:
+    build: ./app
+    ports:
+      - '127.0.0.1:8080:8080'
+    environment:
+      UI_ADMIN_PASSWORD: ${UI_ADMIN_PASSWORD:?Set UI_ADMIN_PASSWORD in .env}
+      UI_DB: /data/ui.sqlite3
+    volumes:
+      - ui-data:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+  validator:
+    build: ./validator
+    profiles: [tools]
+    network_mode: none
+    stdin_open: true
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  ui-data:

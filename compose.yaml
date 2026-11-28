@@ -9,6 +9,7 @@ services:
       UI_DB: /data/ui.sqlite3
     volumes:
       - ui-data:/data
+      - radius-status:/run/freeradiusui-status:ro
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -27,6 +28,8 @@ services:
     profiles: [runtime]
     network_mode: none
     entrypoint: ["/usr/local/bin/radius-start"]
+    volumes:
+      - radius-status:/run/freeradiusui-status
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -38,3 +41,4 @@ services:
       retries: 3
 volumes:
   ui-data:
+  radius-status:

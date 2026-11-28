@@ -2,6 +2,7 @@
 # Isolated deny-by-default runtime; no UI draft is activated here.
 set -eu
 umask 077
+/usr/local/bin/radius-status starting
 cd /etc/freeradius/3.0
 install -d -m 0700 /run/freeradiusui
 secret=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
@@ -20,6 +21,7 @@ chown root:freerad clients.conf mods-config/files/authorize
 chmod 0640 clients.conf mods-config/files/authorize
 unset secret
 if ! freeradius -XC >/tmp/radius-start-check.log 2>&1; then
+    /usr/local/bin/radius-status unhealthy
     echo 'Isolated runtime configuration validation FAILED (logs suppressed)' >&2
     exit 1
 fi

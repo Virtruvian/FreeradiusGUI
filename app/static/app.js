@@ -7,7 +7,7 @@ function message(text,error=false){$('message').textContent=text;$('message').cl
 async function api(url,method='GET',body){const headers={};if(method!=='GET'){headers['X-CSRF-Token']=state.csrf;headers['Content-Type']='application/json';}const r=await fetch(url,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});let d;try{d=await r.json()}catch{throw Error('Serverantwoord niet beschikbaar.')}if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Ongeldige invoer.');return d;}
 async function refresh(){state=await api('/api/state');render();}
 function render(){ $('title').textContent=page; $('nav').replaceChildren();for(const [p,icon] of pages){const b=document.createElement('button');b.textContent=icon+'  '+p;b.className=p===page?'active':'';b.onclick=()=>{page=p;$('message').hidden=true;render()};$('nav').append(b);}const root=$('content');if(!state)return;
-if(page==='Dashboard'){root.innerHTML=`<div class="grid">${[['RADIUS-service','Niet aangesloten'],['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients en VLANs. Bekijk de gegenereerde clients.conf bij Configuratie. Er worden geen live wijzigingen toegepast.</p></div>`;return;}
+if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span class="muted">RADIUS-service</span><span id="radius-health-value" class="metric radius-health" role="status">Status ophalen…</span><span id="radius-health-detail" class="muted">Geïsoleerde testservice</span></div>${[['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients, VLANs en lokale gebruikers. De RADIUS-testservice gebruikt nog geen GUI-configuratie. Er worden geen live wijzigingen toegepast.</p></div>`;paintRadiusHealth(state.radius_health);pollRadiusHealth();return;}
 if(page==='RADIUS-clients'||page==='VLANs'){const client=page==='RADIUS-clients',items=client?state.clients:state.vlans;root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>${page}</h2><span class="muted">${items.length} conceptrecords</span></div><button id="add">+ Toevoegen</button></div><div class="tablewrap"><table><thead><tr>${(client?['Naam','IP / CIDR','Secret','Acties']:['VLAN ID','Naam','Omschrijving','Acties']).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${(client?[r.name,r.address,'••••••••']:[r.id,r.name,r.description]).map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="small secondary" data-edit="${r.id}">Bewerken</button><button class="small danger" data-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>${items.length?'':'<p>Nog geen records. Voeg er een toe om te beginnen.</p>'}</div>`;$('add').onclick=()=>edit(client);root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(client,items.find(r=>r.id===Number(b.dataset.edit))));root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit conceptrecord verwijderen?'))return;try{await api('/api/'+(client?'clients':'vlans')+'/'+b.dataset.delete,'DELETE');await refresh();message('Record verwijderd.')}catch(e){message(e.message,true)}});return;}
 if(page==='Lokale gebruikers'){renderUsers(root);return;}
 if(page==='Configuratie'){root.innerHTML=`<div class="card"><h2>clients.conf · concept</h2><p>Shared secrets zijn gemaskeerd. Valideer de echte gegenereerde configuratie via de CLI (README). VLANs zijn nog niet gekoppeld aan policies.</p><pre>${esc(state.preview)}</pre></div><div class="card"><h2>files / authorize · lokale PAP-gebruikers</h2><p>Wachtwoordhashes zijn gemaskeerd; uitgeschakelde gebruikers worden niet geëxporteerd.</p><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, diff, validatie en rollback. Nog niet beschikbaar.</p></div>`;return;}
@@ -28,3 +28,27 @@ function editUser(record){
   $('editor').onsubmit=async e=>{e.preventDefault();const body={username:$('username').value,password:$('password').value,enabled:$('enabled').checked};try{await api('/api/users'+(record?'/'+record.id:''),record?'PUT':'POST',body);$('password').value='';$('modal').close();await refresh();message('Lokale gebruiker opgeslagen als concept.')}catch(e){$('password').value='';$('modal').close();message(e.message,true)}};
   $('modal').showModal();
 }
+
+const healthLabels={healthy:['Online (test)','ok'],unhealthy:['Test mislukt','bad'],starting:['Starten','pending'],stale:['Geen recente status','pending'],not_connected:['Niet aangesloten','pending'],unknown:['Status onbekend','pending']};
+function paintRadiusHealth(health){
+  const value=$('radius-health-value'),detail=$('radius-health-detail');
+  if(!value||!detail)return;
+  const [label,style]=healthLabels[health?.status]||healthLabels.unknown;
+  value.textContent=label;
+  value.className='metric radius-health health-'+style;
+  detail.textContent=health?.checked_at?'Laatste melding: '+new Date(health.checked_at*1000).toLocaleTimeString():'Geïsoleerde testservice';
+}
+let healthPending=false;
+async function pollRadiusHealth(){
+  if(!state||page!=='Dashboard'||healthPending)return;
+  healthPending=true;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),5000);
+  try{
+    const response=await fetch('/api/radius-status',{cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('Status niet beschikbaar');
+    state.radius_health=await response.json();
+  }catch{state.radius_health={status:'unknown',checked_at:null};}
+  finally{clearTimeout(timer);healthPending=false;paintRadiusHealth(state.radius_health);}
+}
+setInterval(pollRadiusHealth,15000);

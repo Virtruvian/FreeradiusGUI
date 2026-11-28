@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from local_users import LocalUser, user_values, render_users
+from radius_status import read_status
 
 DB = os.getenv('UI_DB', '/data/ui.sqlite3')
 STATIC = Path(__file__).parent / 'static'
@@ -96,7 +97,12 @@ def state():
         preview = render_clients(c.execute('SELECT * FROM clients ORDER BY name'), True)
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.1', 'radius_status':'not_connected'}
+    health = read_status()
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.2', 'radius_status':health['status'], 'radius_health':health}
+
+@app.get('/api/radius-status', dependencies=[Depends(auth)])
+def radius_status():
+    return read_status()
 
 @app.post('/api/clients', dependencies=[Depends(write)], status_code=201)
 def create_client(item: Client):

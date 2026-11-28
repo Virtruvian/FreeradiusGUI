@@ -9,3 +9,5 @@ Known limitations: HTTP Basic is intended for use through a tunnel, shared secre
 Local PAP draft passwords are stored as salted SHA-512 crypt hashes (OpenSSL default rounds), never returned through API state or preview. This is a prototype compatibility choice, not a production password KDF recommendation. Hash exports remain sensitive. MSCHAPv2 requires different credential material; do not silently downgrade or store cleartext to make it work.
 
 The optional runtime is isolated with network_mode none and no published ports. It does not mount draft data, uses a fresh loopback-only health shared secret at startup, and has no enabled local users. Its health probe must reject the synthetic unknown user. This does not constitute a production configuration or a guarantee of other authentication policies.
+
+Dashboard telemetry uses a distinct named volume, read-only on the UI. The runtime publishes a fixed status enum and timestamp only; no secrets, request details, or Docker socket. Heartbeat health is not proof of production authentication or configuration activation.

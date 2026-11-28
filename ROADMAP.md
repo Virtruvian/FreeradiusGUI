@@ -10,4 +10,4 @@
 
 Keep each milestone small. No clustering, full NAC or multi-tenancy in the initial scope.
 
-ARM64 synthetic PAP baseline and database-backed isolated export tests reported successful. Milestone 2 step 2 adds an optional persistent isolated runtime with a fail-closed startup and a live rejection health probe (target-host verification pending). Runtime status in UI, versioned activation and rollback remain pending.
+ARM64 synthetic PAP baseline and database-backed isolated export tests reported successful. Milestone 2 step 2 adds an optional persistent isolated runtime with a fail-closed startup and a live rejection health probe (reported healthy on ARM64). Step 3 adds read-only dashboard health telemetry and stale detection; target-host verification pending. Versioned activation and rollback remain pending.

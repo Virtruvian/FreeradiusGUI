@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.2.0-dev.1
+# FreeradiusUI — v0.2.0-dev.2
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -38,7 +38,7 @@ This checks generated clients.conf against the Debian package baseline, not a fu
 ## Development
 Python API tests: install fastapi, httpx and pytest in a virtual environment and run python -m pytest -q. Read AGENTS.md first. See ROADMAP.md and SECURITY.md.
 
-The UI Docker build, browser rendering, local admin login, offline configuration validation and isolated PAP tests (including the database export) have been reported successful on ARM64. AMD64, persistent runtime smoke testing and the complete regression suite on the deployed image still need verification. Do not use in production.
+The UI Docker build, browser rendering, local admin login, offline configuration validation and isolated PAP tests (including the database export) have been reported successful on ARM64. The persistent isolated runtime and rejection probe were also reported healthy on ARM64. AMD64, the new dashboard health display and the complete regression suite on the deployed image still need verification. Do not use in production.
 
 ## Local PAP acceptance test
 
@@ -69,4 +69,18 @@ sudo docker compose --profile runtime logs --tail=30 radius
 sudo docker compose --profile runtime exec -T --interactive=false radius /usr/local/bin/radius-health </dev/null
 ```
 
-The runtime should be running and become healthy after its first successful probe. Stop only the runtime with `sudo docker compose --profile runtime stop radius`. If rebuilding the validator for a version upgrade, recreate the runtime explicitly only after checking compatibility. The UI remains in draft mode and does not display runtime health yet. No activation or rollback API is provided in this step.
+The runtime should be running and become healthy after its first successful probe. Stop only the runtime with `sudo docker compose --profile runtime stop radius`. If rebuilding the validator for a version upgrade, recreate the runtime explicitly only after checking compatibility. The UI remains in draft mode. No activation or rollback API is provided in this step.
+
+## Live dashboard health (milestone 2, step 3)
+
+Update both images sequentially and recreate the two project services:
+
+```sh
+sudo docker compose build ui
+sudo docker compose --profile tools build validator
+sudo docker compose --profile runtime up -d --no-deps ui radius
+sudo docker compose --profile runtime ps -a
+sudo docker compose --profile runtime exec -T --interactive=false radius /usr/local/bin/radius-health </dev/null
+```
+
+Open the dashboard. The RADIUS-service card should display Online (test) after a successful probe. The runtime writes only status and Unix timestamp atomically to a separate named volume, mounted read-only by the UI. The UI polls every 15 seconds; the runtime probes every 30 seconds. Missing or malformed data is not reported healthy. A heartbeat older than 90 seconds is reported as stale, so a stopped service may appear online briefly. To test, stop only radius, observe the stale state, start radius again and verify recovery. The UI's draft DB and secrets are not shared with the runtime. No ports are exposed by the runtime.

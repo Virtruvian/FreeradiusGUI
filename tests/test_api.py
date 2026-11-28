@@ -71,3 +71,22 @@ def test_local_user_validation(api):
     r=api.post('/api/users',json={'username':'testuser','password':{'value':'secret-marker'}})
     assert r.status_code==422 and 'secret-marker' not in r.text
     assert api.post('/api/users',headers={'X-CSRF-Token':'wrong'},json={'username':'testuser','password':'LongTestPassword'}).status_code==403
+
+def test_radius_health(api,tmp_path,monkeypatch):
+    import json,time,radius_status
+    path=tmp_path/'status.json'
+    monkeypatch.setattr(radius_status,'STATUS_FILE',path)
+    now=int(time.time())
+    assert api.get('/api/radius-status').json()=={'status':'not_connected','checked_at':None}
+    for status in ('starting','healthy','unhealthy'):
+        path.write_text(json.dumps({'status':status,'checked_at':now,'ignored':'not returned'}))
+        expected={'status':status,'checked_at':now}
+        assert api.get('/api/radius-status').json()==expected
+        assert api.get('/api/state').json()['radius_health']==expected
+    for stamp in (now-91,now+600):
+        path.write_text(json.dumps({'status':'healthy','checked_at':stamp}))
+        assert api.get('/api/radius-status').json()['status']=='stale'
+    for invalid in ('not JSON','[]','{"status":"healthy","checked_at":true}','{"status":"x","checked_at":1}', 'x'*1025):
+        path.write_text(invalid)
+        assert api.get('/api/radius-status').json()['status']=='unknown'
+    assert api.get('/api/radius-status',auth=('admin','wrong')).status_code==401

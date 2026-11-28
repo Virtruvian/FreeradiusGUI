@@ -31,6 +31,9 @@ INNER='''server freeradiusui_peap_inner {
         Auth-Type MS-CHAP {
             mschap
         }
+        # Register the legacy MSCHAP Auth-Type too, as in the packaged
+        # inner-tunnel. rlm_eap_mschapv2 looks up MSCHAP before MS-CHAP.
+        mschap
         eap
     }
 }
@@ -123,6 +126,7 @@ def diagnostics(server,client):
         ('Known good password missing',r'No Cleartext-Password|No NT-Password|No known good password'),
         ('NT hash generation failed',r'Failed generating NT-Password'),
         ('Auth-Type missing',r'No Auth-Type found'),
+        ('Authentication subsection missing',r'Auth-Type sub-section not found'),
         ('EAP handler or selection failed',r'Failed in handler|Failed in EAP select'),
         ('EAP State missing or invalid',r'EAP requires the State attribute|mangled the State attribute'),
         ('EAP session lookup failed',r'No EAP session matching state|EAP-response to an unknown EAP-request'),
@@ -191,11 +195,15 @@ def probe(top,dns,user,password,expected,log,daemon,label,env):
     success=bool(re.search(r'(?m)^SUCCESS\s*$',out))
     failure=bool(re.search(r'(?m)^FAILURE\s*$',out))
     inner=bool(re.search(r'eap_mschapv2|EAP-MSCHAPV2|rlm_mschap',server,re.I))
+    verified=bool(re.search(r'Client is using MS-CHAPv2',server,re.I))
+    bad_password=bool(re.search(r'MS-CHAP2-Response is incorrect|MSCHAP Failure',server,re.I))
     if expected=='accept':
-        passed=p.returncode==0 and success and accepted and not rejected and inner
+        passed=p.returncode==0 and success and accepted and not rejected and inner and verified
     else:
         passed=p.returncode!=0 and failure and rejected and not accepted and 'timed out' not in out.lower()
-    print(f'{label}: {"PASS" if passed else "FAIL"} (accept={accepted}, reject={rejected}, inner_mschap={inner}, client_exit={p.returncode})',flush=True)
+    if label=='Wrong password':
+        passed=passed and verified and bad_password
+    print(f'{label}: {"PASS" if passed else "FAIL"} (accept={accepted}, reject={rejected}, inner_mschap={inner}, password_check={verified}, client_exit={p.returncode})',flush=True)
     if not passed:
         diagnostics(server,out)
     return passed

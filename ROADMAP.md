@@ -47,3 +47,5 @@ GUI EAP activation reported successful. Added host-admin active-runtime EAP wire
 Active EAP-TLS wire checks, restart persistence, and manual rollback/reactivation reported successful on ARM64. Started v0.5.0 with isolated PEAP-MSCHAPv2 synthetic functional baseline; target-host tests pending. AD domain join and group policy not implemented yet.
 
 PEAP inner account and method selection verified; authentication not yet successful. Added lab-only legacy crypto compatibility and preflight; target-host confirmation pending.
+
+PEAP OpenSSL compatibility did not resolve the failure. Added missing MSCHAP authentication registration matching upstream inner-tunnel and stronger password verification assertions. Target-host retest pending.

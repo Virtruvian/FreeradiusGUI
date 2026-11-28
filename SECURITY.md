@@ -5,3 +5,5 @@ This project is a development prototype and not ready for production. Use synthe
 Never commit credentials, private keys, live configurations, databases, logs or AD join data. Do not paste sensitive debug logs into public issues. Report vulnerabilities privately to the repository maintainer; no dedicated security contact has been configured yet.
 
 Known limitations: HTTP Basic is intended for use through a tunnel, shared secrets are unencrypted at rest, no live configuration activation or production security review exists. See AGENTS.md for design constraints.
+
+Local PAP draft passwords are stored as salted SHA-512 crypt hashes (OpenSSL default rounds), never returned through API state or preview. This is a prototype compatibility choice, not a production password KDF recommendation. Hash exports remain sensitive. MSCHAPv2 requires different credential material; do not silently downgrade or store cleartext to make it work.

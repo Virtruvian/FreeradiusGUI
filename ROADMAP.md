@@ -9,3 +9,5 @@
 7. Production hardening and integration/security tests.
 
 Keep each milestone small. No clustering, full NAC or multi-tenancy in the initial scope.
+
+ARM64 synthetic PAP baseline passed; milestone 2 begins with local user drafts and isolated functional export tests. Persistent runtime, activation, rollback and status remain pending.

@@ -45,3 +45,29 @@ def test_security(api):
     assert api.post('/api/vlans',headers={'X-CSRF-Token':'wrong'},json={'id':1,'name':'test'}).status_code==403
     r=api.get('/')
     assert r.status_code==200 and 'FreeradiusUI' in r.text and r.headers['Cache-Control']=='no-store'
+
+def test_local_users(api):
+    payload={'username':'testuser','password':'TemporaryLabPassword2026','enabled':True}
+    r=api.post('/api/users',json=payload)
+    assert r.status_code==201
+    ident=r.json()['id']
+    s=api.get('/api/state').json()
+    assert s['users']==[{'id':ident,'username':'testuser','enabled':1}]
+    assert 'REDACTED' in s['users_preview'] and payload['password'] not in str(s)
+    with main.db() as c:
+        h=c.execute('SELECT password_hash FROM local_users').fetchone()[0]
+        raw=main.render_users(c.execute('SELECT * FROM local_users'),masked=False)
+    assert h.startswith('$6$') and h in raw and h not in str(s) and payload['password'] not in raw
+    assert api.post('/api/users',json=payload).status_code==409
+    assert api.put(f'/api/users/{ident}',json={'username':'testuser','enabled':False}).status_code==200
+    with main.db() as c:
+        assert c.execute('SELECT password_hash FROM local_users').fetchone()[0]==h
+        assert 'testuser' not in main.render_users(c.execute('SELECT * FROM local_users'),masked=False)
+    assert api.delete(f'/api/users/{ident}').status_code==200
+
+def test_local_user_validation(api):
+    for payload in [{'username':'DEFAULT','password':'LongTestPassword'},{'username':'invalid name','password':'LongTestPassword'},{'username':'testuser','password':'short'},{'username':'testuser','password':'LongTest\nPassword'}]:
+        assert api.post('/api/users',json=payload).status_code==422
+    r=api.post('/api/users',json={'username':'testuser','password':{'value':'secret-marker'}})
+    assert r.status_code==422 and 'secret-marker' not in r.text
+    assert api.post('/api/users',headers={'X-CSRF-Token':'wrong'},json={'username':'testuser','password':'LongTestPassword'}).status_code==403

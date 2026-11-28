@@ -1,6 +1,6 @@
-# FreeradiusUI — v0.1.0
+# FreeradiusUI — v0.2.0-dev.1
 
-A lightweight FreeRADIUS management UI. **Development prototype only.** No active RADIUS daemon, EAP, AD, certificates or policy engine yet.
+A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. No persistent active RADIUS daemon, EAP, AD, certificates or policy engine yet.
 
 ## Start
 
@@ -41,3 +41,16 @@ This checks generated clients.conf against the Debian package baseline, not a fu
 Python API tests: install fastapi, httpx and pytest in a virtual environment and run python -m pytest -q. Read AGENTS.md first. See ROADMAP.md and SECURITY.md.
 
 The UI Docker build, browser rendering, local admin login and offline configuration validation have been reported successful on ARM64. AMD64, live RADIUS authentication and the complete regression suite on the deployed image still need verification. Do not use in production.
+
+## Local PAP acceptance test
+
+The isolated synthetic PAP baseline accepted correct credentials and rejected incorrect credentials on ARM64. This next test uses the real local-user draft export, still without any network publication or persistent daemon. Create an enabled user named `testuser` with the **synthetic test-only** password `TemporaryLabPassword2026` in the UI. Do not use any real credentials.
+
+```bash
+sudo -v
+set -o pipefail
+sudo timeout 15s docker compose exec -T --interactive=false ui python3 /app/export_users.py </dev/null | sudo docker run --rm -i --network none --security-opt no-new-privileges --entrypoint /usr/bin/timeout freeradiusui-validator 35s /bin/sh /usr/local/bin/test-local-pap
+echo "Exitcodes: ${PIPESTATUS[*]}"
+```
+
+Rebuild both UI and validator images after updating the repository. Expected: known password accepted, wrong password and unknown user rejected, both exit codes 0. No hashes or passwords should appear in output. The test only checks PAP; salted SHA-512 crypt hashes do not support MSCHAPv2 and are not a production password storage decision. No live config changes.

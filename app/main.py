@@ -6,6 +6,9 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from local_users import LocalUser, user_values, render_users
 
 DB = os.getenv('UI_DB', '/data/ui.sqlite3')
 STATIC = Path(__file__).parent / 'static'
@@ -13,12 +16,17 @@ TOKEN = secrets.token_urlsafe(32)
 app = FastAPI(title='FreeradiusUI', docs_url=None, redoc_url=None, openapi_url=None)
 basic = HTTPBasic()
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    return JSONResponse(status_code=422, content={'detail':'Ongeldige invoer.'})
+
 @contextmanager
 def db():
     with closing(sqlite3.connect(DB)) as conn, conn:
         conn.row_factory = sqlite3.Row
         conn.execute('CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, address TEXT UNIQUE NOT NULL, secret TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS vlans (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL)')
+        conn.execute('CREATE TABLE IF NOT EXISTS local_users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password_hash TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -86,7 +94,9 @@ def state():
         clients = [dict(r) for r in c.execute('SELECT id,name,address FROM clients ORDER BY name')]
         vlans = [dict(r) for r in c.execute('SELECT * FROM vlans ORDER BY id')]
         preview = render_clients(c.execute('SELECT * FROM clients ORDER BY name'), True)
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'version':'0.1.0', 'radius_status':'not_connected'}
+        users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
+        users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.1', 'radius_status':'not_connected'}
 
 @app.post('/api/clients', dependencies=[Depends(write)], status_code=201)
 def create_client(item: Client):
@@ -140,4 +150,31 @@ def update_vlan(ident:int,item:Vlan):
 def delete_vlan(ident:int):
     with db() as c:
         if not c.execute('DELETE FROM vlans WHERE id=?',(ident,)).rowcount: raise HTTPException(404,'VLAN niet gevonden.')
+    return {'ok':True}
+
+@app.post('/api/users', dependencies=[Depends(write)], status_code=201)
+def create_user(item: LocalUser):
+    values = user_values(item)
+    try:
+        with db() as c:
+            ident = c.execute('INSERT INTO local_users(username,password_hash,enabled) VALUES(?,?,?)', values).lastrowid
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Gebruikersnaam bestaat al.')
+    return {'id':ident}
+
+@app.put('/api/users/{ident}', dependencies=[Depends(write)])
+def update_user(ident:int, item:LocalUser):
+    try:
+        with db() as c:
+            old = c.execute('SELECT password_hash FROM local_users WHERE id=?',(ident,)).fetchone()
+            if not old: raise HTTPException(404,'Gebruiker niet gevonden.')
+            c.execute('UPDATE local_users SET username=?,password_hash=?,enabled=? WHERE id=?',(*user_values(item,old['password_hash']),ident))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Gebruikersnaam bestaat al.')
+    return {'ok':True}
+
+@app.delete('/api/users/{ident}', dependencies=[Depends(write)])
+def delete_user(ident:int):
+    with db() as c:
+        if not c.execute('DELETE FROM local_users WHERE id=?',(ident,)).rowcount: raise HTTPException(404,'Gebruiker niet gevonden.')
     return {'ok':True}

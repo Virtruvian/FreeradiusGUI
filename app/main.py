@@ -17,6 +17,7 @@ import certificates
 import server_identities
 import csr_requests
 import eap_profiles
+import network_policies
 from fastapi.responses import Response
 import json
 from threading import Lock
@@ -45,6 +46,7 @@ def db():
         server_identities.init_identities(conn)
         csr_requests.init_requests(conn)
         eap_profiles.init_profiles(conn)
+        network_policies.init_policies(conn)
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -115,7 +117,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.2', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.3', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -165,6 +167,9 @@ def create_vlan(item:Vlan):
 def update_vlan(ident:int,item:Vlan):
     try:
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            if ident!=item.id and c.execute('SELECT 1 FROM network_policies WHERE vlan_id=?',(ident,)).fetchone():
+                raise HTTPException(409,'VLAN ID is in gebruik door netwerkbeleid.')
             if not c.execute('UPDATE vlans SET id=?,name=?,description=? WHERE id=?',(*vlan_values(item),ident)).rowcount: raise HTTPException(404,'VLAN niet gevonden.')
     except sqlite3.IntegrityError: raise HTTPException(409,'VLAN ID bestaat al.')
     return {'ok':True}
@@ -172,6 +177,9 @@ def update_vlan(ident:int,item:Vlan):
 @app.delete('/api/vlans/{ident}', dependencies=[Depends(write)])
 def delete_vlan(ident:int):
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM network_policies WHERE vlan_id=?',(ident,)).fetchone():
+            raise HTTPException(409,'VLAN is in gebruik door netwerkbeleid.')
         if not c.execute('DELETE FROM vlans WHERE id=?',(ident,)).rowcount: raise HTTPException(404,'VLAN niet gevonden.')
     return {'ok':True}
 
@@ -433,6 +441,9 @@ def eap_update(ident:int,item:eap_profiles.ProfileInput):
 @app.delete('/api/eap-profiles/{ident}', dependencies=[Depends(write)])
 def eap_delete(ident:int):
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM network_policies WHERE profile_id=?',(ident,)).fetchone():
+            raise HTTPException(409,'EAP-profiel is in gebruik door netwerkbeleid.')
         if not c.execute('DELETE FROM eap_profiles WHERE id=?',(ident,)).rowcount:
             raise HTTPException(404,'EAP-profiel niet gevonden.')
     return {'ok':True}
@@ -452,3 +463,40 @@ def eap_validate(ident:int):
         return {'status':status,'engine':engine,'scope':'isolated_eap_tls_syntax'}
     finally:
         validation_lock.release()
+
+@app.get('/api/network-policies',dependencies=[Depends(auth)])
+def policy_list():
+    with db() as c:
+        return {'rules':network_policies.list_rules(c),
+                'profiles':[dict(r) for r in c.execute('SELECT id,name FROM eap_profiles ORDER BY name')],
+                'vlans':[dict(r) for r in c.execute('SELECT id,name FROM vlans ORDER BY id')]}
+
+@app.post('/api/network-policies',dependencies=[Depends(write)],status_code=201)
+def policy_create(item:network_policies.Rule):
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return network_policies.save(c,item)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Prioriteit bestaat al binnen dit profiel.') from None
+
+@app.put('/api/network-policies/{ident}',dependencies=[Depends(write)])
+def policy_update(ident:int,item:network_policies.Rule):
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return network_policies.save(c,item,ident)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Prioriteit bestaat al binnen dit profiel.') from None
+
+@app.delete('/api/network-policies/{ident}',dependencies=[Depends(write)])
+def policy_delete(ident:int):
+    with db() as c:
+        if not c.execute('DELETE FROM network_policies WHERE id=?',(ident,)).rowcount:
+            raise HTTPException(404,'Netwerkregel niet gevonden.')
+    return {'ok':True}
+
+@app.post('/api/network-policies/simulate',dependencies=[Depends(write)])
+def policy_simulate(item:network_policies.Simulation):
+    with db() as c:
+        return network_policies.simulate(c,item)

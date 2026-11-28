@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.4.0-dev.2
+# FreeradiusUI — v0.4.0-dev.3
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -169,3 +169,7 @@ Adjust the profile and server DNS name only to the actual synthetic test profile
 On a failed functional EAP probe, the lab emits fixed diagnostic indicators for TLS verification, certificate attributes, identity/CN policy evaluation and supplicant errors. These are pattern-based indicators, not definitive evidence of absence. Raw logs remain suppressed. No authentication behavior is changed by these diagnostics.
 
 The functional EAP lab's certificate authorization virtual server explicitly sets control:Auth-Type to Accept only for the fixed matching identity/CN, and Reject otherwise. FreeRADIUS 3.2.7 requires the virtual server to return an actual Access-Accept, not merely an `ok` module return code. This correction affects only the disposable lab; syntax-only validation remains deny-all. See upstream `raddb/sites-available/check-eap-tls` and `rlm_eap_tls.c` at release_3_2_7. Functional confirmation pending.
+
+## Ordered network policy drafts
+
+The five isolated EAP-TLS functional tests were reported passing on ARM64. Networkbeleid now supports ordered per-profile EAP-TLS rules, exact username/CN matching, allow/deny, enable/disable, and optional VLAN selection for allow rules. Lowest priority number wins; unmatched means deny. The simulator tests rule matching only, not certificates or authentication. Rules, VLANs and EAP profiles are not yet part of active configuration snapshots. No new trust or runtime changes. Referenced VLAN IDs and profiles cannot be deleted while rules exist. Rebuild only UI. Production policy must additionally address certificate identity issuance, revocation and runtime validation.

@@ -11,6 +11,7 @@ if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span
 if(page==='RADIUS-clients'||page==='VLANs'){const client=page==='RADIUS-clients',items=client?state.clients:state.vlans;root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>${page}</h2><span class="muted">${items.length} conceptrecords</span></div><button id="add">+ Toevoegen</button></div><div class="tablewrap"><table><thead><tr>${(client?['Naam','IP / CIDR','Secret','Acties']:['VLAN ID','Naam','Omschrijving','Acties']).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${(client?[r.name,r.address,'••••••••']:[r.id,r.name,r.description]).map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="small secondary" data-edit="${r.id}">Bewerken</button><button class="small danger" data-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>${items.length?'':'<p>Nog geen records. Voeg er een toe om te beginnen.</p>'}</div>`;$('add').onclick=()=>edit(client);root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(client,items.find(r=>r.id===Number(b.dataset.edit))));root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit conceptrecord verwijderen?'))return;try{await api('/api/'+(client?'clients':'vlans')+'/'+b.dataset.delete,'DELETE');await refresh();message('Record verwijderd.')}catch(e){message(e.message,true)}});return;}
 if(page==='Certificaten'){renderCertificates(root);return;}
 if(page==='EAP-profielen'){renderEap(root);return;}
+if(page==='Netwerkbeleid'){renderPolicies(root);return;}
 if(page==='Lokale gebruikers'){renderUsers(root);return;}
 if(page==='Configuratie'){renderConfig(root);return;}
 const descriptions={'Certificaten':'Importeren, ketens, sleutelbeheer en CSR-generatie.','EAP-profielen':'EAP-TLS en PEAP-MSCHAPv2, later eventueel EAP-TTLS.','Active Directory':'Optionele domeinkoppeling en groepsselectie.','Lokale gebruikers':'Lokale accounts onafhankelijk van AD.','Netwerkbeleid':'Geordende allow/deny-regels en VLAN-toewijzing.','Live logging':'Authenticatieresultaten en foutdiagnose.','Instellingen':'HTTPS, beheeraccounts en back-ups.'};root.innerHTML=`<div class="card"><h2>${page}</h2><p>${esc(descriptions[page])}</p><span class="tag">GEPLAND · nog niet geïmplementeerd</span></div>`;
@@ -309,6 +310,42 @@ function editEap(data,record){
       $('modal').close();$('fields').replaceChildren();
       if(page==='EAP-profielen'){render();message('EAP-profiel opgeslagen als concept.');}
     }catch(e){alert(e.message)}finally{button.disabled=false;}
+  };
+  $('modal').showModal();
+}
+
+let policyRequest=0;
+async function renderPolicies(root){
+  const token=++policyRequest;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Netwerkbeleid</h2><span class="muted">EAP-TLS · eerste passende regel wint</span></div><button id="policy-add" disabled>+ Regel toevoegen</button></div><p>Regels gelden per EAP-profiel, van laag naar hoog prioriteitsnummer. De opgegeven identiteit moet exact overeenkomen met de gebruikersnaam én de Common Name van het clientcertificaat. Geen passende regel betekent weigeren.</p><span class="tag">CONCEPT · GEEN ACTIVATIE</span></div><div class="card" id="policy-list">Regels ophalen…</div><div class="card" id="policy-simulation"></div>`;
+  try{
+    const data=await api('/api/network-policies');
+    if(page!=='Netwerkbeleid'||token!==policyRequest)return;
+    $('policy-add').disabled=false;$('policy-add').onclick=()=>editPolicy(data);
+    const target=$('policy-list');
+    target.innerHTML=data.rules.length?`<div class="tablewrap"><table><thead><tr><th>Prioriteit</th><th>Naam / profiel</th><th>Identiteit</th><th>Actie</th><th>VLAN</th><th>Status</th><th></th></tr></thead><tbody>${data.rules.map(r=>`<tr><td>${r.priority}</td><td>${esc(r.name)} · <span class="muted">${esc(r.profile_name)}</span></td><td>${esc(r.identity)}</td><td class="${r.action==='allow'?'health-ok':'health-bad'}">${r.action==='allow'?'Toestaan':'Weigeren'}</td><td>${r.vlan_id??'—'}</td><td>${r.enabled?'Aan':'Uit'}</td><td><button class="small secondary" data-policy-edit="${r.id}">Bewerken</button> <button class="small danger" data-policy-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>`:'Geen regels. Standaardbeslissing: weigeren.';
+    target.querySelectorAll('[data-policy-edit]').forEach(b=>b.onclick=()=>editPolicy(data,data.rules.find(x=>x.id===Number(b.dataset.policyEdit))));
+    target.querySelectorAll('[data-policy-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Conceptregel verwijderen?'))return;try{await api('/api/network-policies/'+b.dataset.policyDelete,'DELETE');if(page==='Netwerkbeleid'){render();message('Regel verwijderd.')}}catch(e){if(page==='Netwerkbeleid')message(e.message,true)}});
+    const sim=$('policy-simulation');
+    sim.innerHTML=`<h2>Beleid simuleren</h2><p class="muted">Controleert alleen de conceptregels, niet de geldigheid van een certificaat of echte authenticatie.</p><form id="policy-sim-form"><label for="sim-profile">EAP-profiel</label><select id="sim-profile" required><option value="">Selecteer profiel</option>${data.profiles.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><label for="sim-user">Gebruikersnaam</label><input id="sim-user" required maxlength="64"><label for="sim-cn">Common Name clientcertificaat</label><input id="sim-cn" required maxlength="64"><p><button type="submit">Simuleren</button></p></form><p id="sim-result" role="status"></p>`;
+    $('policy-sim-form').onsubmit=async e=>{
+      e.preventDefault();const output=$('sim-result');output.textContent='Controleren…';
+      try{const r=await api('/api/network-policies/simulate','POST',{profile_id:Number($('sim-profile').value),username:$('sim-user').value,certificate_cn:$('sim-cn').value});if(output.isConnected){output.textContent='Simulatie: '+(r.decision==='allow'?'Toestaan':'Weigeren')+' · '+(r.rule_name||'Geen passende regel')+(r.vlan_id?' · VLAN '+r.vlan_id:'');output.className=r.decision==='allow'?'health-ok':'health-bad';}}
+      catch(e){if(output.isConnected)output.textContent=e.message}
+    };
+  }catch(e){if(page==='Netwerkbeleid'&&token===policyRequest)$('policy-list').textContent=e.message}
+}
+function editPolicy(data,r){
+  if(!data.profiles.length){message('Maak eerst een EAP-profiel aan.',true);return;}
+  $('modal-title').textContent=r?'Netwerkregel bewerken':'Netwerkregel toevoegen';
+  $('fields').innerHTML=`<label for="policy-name">Naam</label><input id="policy-name" required maxlength="80" value="${esc(r?.name)}"><label for="policy-profile">EAP-profiel</label><select id="policy-profile" required><option value="">Selecteer profiel</option>${data.profiles.map(p=>`<option value="${p.id}" ${r?.profile_id===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><label for="policy-priority">Prioriteit (laagste eerst)</label><input id="policy-priority" type="number" min="1" max="10000" required value="${r?.priority??100}"><label for="policy-identity">Exacte identiteit = gebruikersnaam en certificaat-CN</label><input id="policy-identity" required maxlength="64" value="${esc(r?.identity)}"><label for="policy-action">Actie</label><select id="policy-action"><option value="deny" ${r?.action==='deny'||!r?'selected':''}>Weigeren</option><option value="allow" ${r?.action==='allow'?'selected':''}>Toestaan</option></select><label for="policy-vlan">VLAN (optioneel, alleen bij toestaan)</label><select id="policy-vlan"><option value="">Geen VLAN</option>${data.vlans.map(v=>`<option value="${v.id}" ${r?.vlan_id===v.id?'selected':''}>${v.id} · ${esc(v.name)}</option>`).join('')}</select><label class="eap-ca-option"><input id="policy-enabled" type="checkbox" ${!r||r.enabled?'checked':''}> Ingeschakeld</label>`;
+  const sync=()=>{const deny=$('policy-action').value==='deny';$('policy-vlan').disabled=deny;if(deny)$('policy-vlan').value='';};
+  $('policy-action').onchange=sync;sync();
+  $('editor').onsubmit=async e=>{
+    e.preventDefault();const button=$('editor').querySelector('[type=submit]');button.disabled=true;
+    try{const body={name:$('policy-name').value,profile_id:Number($('policy-profile').value),priority:Number($('policy-priority').value),identity:$('policy-identity').value,action:$('policy-action').value,enabled:$('policy-enabled').checked,vlan_id:$('policy-vlan').value?Number($('policy-vlan').value):null};
+      await api('/api/network-policies'+(r?'/'+r.id:''),r?'PUT':'POST',body);$('modal').close();$('fields').replaceChildren();if(page==='Netwerkbeleid'){render();message('Netwerkregel opgeslagen als concept.');}}
+    catch(e){alert(e.message)}finally{button.disabled=false;}
   };
   $('modal').showModal();
 }

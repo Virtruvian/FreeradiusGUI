@@ -325,6 +325,28 @@ def test_eap_drafts(api,tmp_path,monkeypatch):
     assert api.delete(f'/api/server-identities/{identity}').status_code==409
     assert api.put(f'/api/eap-profiles/{ident}',json={**body,'name':'Wired TLS'}).status_code==200
     assert api.post('/api/config/versions').json()['version']['id']==before
+    assert api.post('/api/vlans',json={'id':100,'name':'Lab'}).status_code==201
+    rule={'name':'Allow','profile_id':ident,'priority':100,'identity':'lab-client','action':'allow','vlan_id':100}
+    assert api.post('/api/network-policies',json=rule,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    assert api.get('/api/network-policies',auth=('admin','wrong')).status_code==401
+    a=api.post('/api/network-policies',json=rule)
+    assert a.status_code==201
+    assert api.post('/api/network-policies',json=rule).status_code==409
+    assert api.post('/api/network-policies',json={**rule,'priority':50,'action':'deny'}).status_code==422
+    d=api.post('/api/network-policies',json={**rule,'priority':50,'action':'deny','vlan_id':None,'name':'Deny'})
+    assert d.status_code==201
+    sim={'profile_id':ident,'username':'lab-client','certificate_cn':'lab-client'}
+    assert api.post('/api/network-policies/simulate',json=sim).json()['decision']=='deny'
+    assert api.delete('/api/network-policies/'+str(d.json()['id'])).status_code==200
+    decision=api.post('/api/network-policies/simulate',json=sim).json()
+    assert decision['decision']=='allow' and decision['vlan_id']==100
+    assert api.post('/api/network-policies/simulate',json={**sim,'certificate_cn':'other'}).json()['decision']=='deny'
+    assert api.delete('/api/vlans/100').status_code==409
+    assert api.delete(f'/api/eap-profiles/{ident}').status_code==409
+    assert api.put('/api/network-policies/'+str(a.json()['id']),json={**rule,'enabled':False}).status_code==200
+    assert api.post('/api/network-policies/simulate',json=sim).json()['decision']=='deny'
+    assert api.delete('/api/network-policies/'+str(a.json()['id'])).status_code==200
+    assert api.delete('/api/vlans/100').status_code==200
     assert api.delete(f'/api/eap-profiles/{ident}').status_code==200
     assert api.delete(f'/api/certificates/{ca_id}').status_code==200
     assert api.delete(f'/api/server-identities/{identity}').status_code==200

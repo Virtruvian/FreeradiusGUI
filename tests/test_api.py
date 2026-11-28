@@ -240,7 +240,7 @@ def test_csr_lifecycle(api,tmp_path,monkeypatch):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes,serialization
     from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.oid import ExtendedKeyUsageOID
+    from cryptography.x509.oid import ExtendedKeyUsageOID
     monkeypatch.setattr(si,'KEY_FILE',tmp_path/'identity.key')
     body={'name':'CSR lab','common_name':'radius.example.test','dns_names':['radius2.example.test'],'algorithm':'ec256'}
     assert api.post('/api/csr-requests',json={**body,'common_name':'*.example.test'}).status_code==422

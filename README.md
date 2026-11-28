@@ -27,13 +27,17 @@ Create a VLAN and a RADIUS client using a documentation address such as 192.0.2.
 
 ```sh
 sudo docker compose --profile tools build validator
+sudo -v
 set -o pipefail
-sudo docker compose exec -T ui python3 /app/export_config.py | sudo docker compose --profile tools run --rm -T validator
+sudo timeout 15s docker compose exec -T --interactive=false ui python3 /app/export_config.py </dev/null | sudo docker run --rm -i --network none --security-opt no-new-privileges --entrypoint /usr/bin/timeout freeradiusui-validator 30s /usr/local/bin/validate
+echo "Exitcodes: ${PIPESTATUS[*]}"
 ```
+
+Run from Bash. Expected: `FreeRADIUS candidate syntax: OK` and both pipeline exit codes `0 0`. The explicit non-interactive export and direct Docker validator avoid a confirmed pipeline hang on the ARM64 development host. Timeouts prevent indefinite waits. Do not log or save the unmasked export.
 
 This checks generated clients.conf against the Debian package baseline, not a functional authentication. No RADIUS ports are exposed. VLANs are catalog records only.
 
 ## Development
 Python API tests: install fastapi, httpx and pytest in a virtual environment and run python -m pytest -q. Read AGENTS.md first. See ROADMAP.md and SECURITY.md.
 
-Docker build, browser rendering and FreeRADIUS validation still need target-host verification. Do not use in production.
+The UI Docker build, browser rendering, local admin login and offline configuration validation have been reported successful on ARM64. AMD64, live RADIUS authentication and the complete regression suite on the deployed image still need verification. Do not use in production.

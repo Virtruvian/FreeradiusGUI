@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.4.0-dev.1
+# FreeradiusUI — v0.4.0-dev.2
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -136,3 +136,7 @@ Under Certificaten > Certificaataanvragen (CSR), create an RSA or EC server requ
 ## EAP-TLS draft profiles (milestone 4, step 1)
 
 Under EAP-profielen create, edit or delete a draft profile. Select a current server identity with explicit serverAuth EKU and one to eight individually imported, currently valid self-signed root CA certificates. The backend checks the stored private key matches the server certificate. CA fingerprints cannot repeat. Referenced certificates cannot be deleted until profiles are changed or removed. TLS minimum 1.2 and required client certificates are fixed design settings, not yet applied to FreeRADIUS. No implicit trust, no complete PKIX or revocation checking, no client identity binding or authorization yet. Profiles are deliberately excluded from generated runtime candidates until the EAP runtime pipeline exists. Existing PAP runtime is untouched. Rebuild only UI; use synthetic data.
+
+## EAP-TLS isolated syntax check (milestone 4, step 2)
+
+Click EAP valideren on a saved profile. The UI sends only the selected typed certificate/key material through the existing validation Unix socket. The worker validates and normalizes it, builds a fixed TLS-only configuration in a temporary copy of the packaged config in a dedicated tmpfs and runs freeradius -XC. TLS 1.2 only for this initial compatibility test; resumption disabled, explicit client roots and a deny-all certificate authorization virtual server. No daemon is started. The result is a transient syntax check, not an EAP handshake or trust decision, and does not change saved candidates or active runtime. No raw diagnostics, keys or configuration are returned. The temporary directory is cleaned on normal completion; restart the validator to clear the tmpfs after abnormal termination. Use synthetic data only. Rebuild UI and validator, recreate only ui and validation. The radius service stays on its existing image until an explicit upgrade.

@@ -31,6 +31,8 @@ services:
     profiles: [tools]
     network_mode: none
     entrypoint: ["python3", "/usr/local/bin/validation-worker.py"]
+    tmpfs:
+      - /run/freeradiusui-eap-check:rw,noexec,nosuid,nodev,size=32m,mode=0755
     volumes:
       - validation-socket:/run/freeradiusui-validation
     restart: unless-stopped

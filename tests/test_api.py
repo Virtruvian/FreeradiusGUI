@@ -307,6 +307,17 @@ def test_eap_drafts(api,tmp_path,monkeypatch):
     assert r.status_code==201
     profile=r.json()
     assert profile['status']=='draft' and profile['references_eligible']
+    import validation_client
+    def fake_eap_check(material):
+        assert set(material)=={'action','server_chain','private_key','roots'}
+        assert material['action']=='eap_tls_check' and 'BEGIN PRIVATE KEY' in material['private_key']
+        assert len(material['roots'])==1
+        return 'valid','3.2.7'
+    monkeypatch.setattr(validation_client,'validate_files',fake_eap_check)
+    check_path=f"/api/eap-profiles/{profile['id']}/validate"
+    assert api.post(check_path,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    result=api.post(check_path).json()
+    assert result=={'status':'valid','engine':'3.2.7','scope':'isolated_eap_tls_syntax'}
     assert 'encrypted_key' not in r.text
     ident=profile['id']
     assert api.get('/api/eap-profiles',auth=('admin','wrong')).status_code==401

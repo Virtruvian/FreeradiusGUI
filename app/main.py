@@ -115,7 +115,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.1', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.2', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -436,3 +436,19 @@ def eap_delete(ident:int):
         if not c.execute('DELETE FROM eap_profiles WHERE id=?',(ident,)).rowcount:
             raise HTTPException(404,'EAP-profiel niet gevonden.')
     return {'ok':True}
+
+@app.post('/api/eap-profiles/{ident}/validate', dependencies=[Depends(write)])
+def eap_validate(ident:int):
+    if not validation_lock.acquire(blocking=False):
+        raise HTTPException(409,'Er loopt al een configuratiebewerking.')
+    try:
+        with db() as c:
+            c.execute('BEGIN')
+            material=eap_profiles.validation_material(c,ident)
+        try:
+            status,engine=validation_client.validate_files(material)
+        except (OSError,ValueError):
+            raise HTTPException(503,'EAP-validator niet bereikbaar of time-out. Geen actieve configuratie gewijzigd.') from None
+        return {'status':status,'engine':engine,'scope':'isolated_eap_tls_syntax'}
+    finally:
+        validation_lock.release()

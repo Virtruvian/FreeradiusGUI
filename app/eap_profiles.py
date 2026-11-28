@@ -110,3 +110,23 @@ def save(conn,item,ident=None):
         conn.execute('DELETE FROM eap_profile_cas WHERE profile_id=?',(ident,))
     conn.executemany('INSERT INTO eap_profile_cas(profile_id,ca_id) VALUES(?,?)',[(ident,i) for i in item.ca_ids])
     return describe(conn,conn.execute('SELECT * FROM eap_profiles WHERE id=?',(ident,)).fetchone())
+
+
+def validation_material(conn,ident):
+    row=conn.execute('SELECT * FROM eap_profiles WHERE id=?',(ident,)).fetchone()
+    if not row:
+        raise HTTPException(404,'EAP-profiel niet gevonden.')
+    info=describe(conn,row)
+    if not info['references_eligible']:
+        raise HTTPException(422,'Certificaatselectie niet meer geldig.')
+    identity=conn.execute('SELECT * FROM server_identities WHERE id=?',(row['identity_id'],)).fetchone()
+    try:
+        key=serialization.load_der_private_key(si.vault(conn).decrypt(identity['encrypted_key']),password=None)
+        leaf=certificates.parse(identity['pem'].encode('ascii'))[0]
+        if si.spki(key.public_key())!=si.spki(leaf.public_key()):
+            raise ValueError('Key mismatch')
+        pem=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode('ascii')
+    except (InvalidToken,ValueError,TypeError):
+        raise HTTPException(422,'Serveridentiteit: privésleutel kan niet worden gecontroleerd.') from None
+    roots=[r['pem'] for r in conn.execute('SELECT b.pem FROM certificate_bundles b JOIN eap_profile_cas c ON c.ca_id=b.id WHERE c.profile_id=? ORDER BY b.id',(ident,))]
+    return {'action':'eap_tls_check','server_chain':identity['pem'],'private_key':pem,'roots':roots}

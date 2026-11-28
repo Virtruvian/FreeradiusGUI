@@ -278,7 +278,18 @@ async function renderEap(root){
     if(page!=='EAP-profielen'||token!==eapRequest)return;
     $('eap-add').disabled=false;$('eap-add').onclick=()=>editEap(data);
     const target=$('eap-list');
-    target.innerHTML=data.profiles.length?data.profiles.map(p=>`<div class="cert-entry"><div class="toolbar"><strong>${esc(p.name)}</strong><div><button class="small secondary" data-eap-edit="${p.id}">Bewerken</button> <button class="small danger" data-eap-delete="${p.id}">Verwijder</button></div></div><p class="muted">EAP-TLS · TLS minimaal 1.2 · clientcertificaat verplicht</p><dl><dt>Serveridentiteit</dt><dd>${esc(p.identity_name)}</dd><dt>Root-CA’s</dt><dd>${esc(p.ca_names.join(', '))}</dd><dt>Status</dt><dd>Concept · ${p.references_eligible?'certificaatselectie beschikbaar':'controleer certificaatselectie'}</dd></dl><p class="muted">Identiteitsbinding, autorisatie en runtimevalidatie moeten nog worden ingericht.</p></div>`).join(''):'Nog geen EAP-profielen.';
+    target.innerHTML=data.profiles.length?data.profiles.map(p=>`<div class="cert-entry"><div class="toolbar"><strong>${esc(p.name)}</strong><div><button class="small secondary" data-eap-check="${p.id}">EAP valideren</button> <button class="small secondary" data-eap-edit="${p.id}">Bewerken</button> <button class="small danger" data-eap-delete="${p.id}">Verwijder</button></div></div><p class="muted">EAP-TLS · TLS minimaal 1.2 · clientcertificaat verplicht</p><dl><dt>Serveridentiteit</dt><dd>${esc(p.identity_name)}</dd><dt>Root-CA’s</dt><dd>${esc(p.ca_names.join(', '))}</dd><dt>Status</dt><dd>Concept · ${p.references_eligible?'certificaatselectie beschikbaar':'controleer certificaatselectie'}</dd></dl><p class="muted">Identiteitsbinding, autorisatie en runtimekoppeling moeten nog worden ingericht.</p><p id="eap-check-${p.id}" role="status" class="muted">Nog niet gecontroleerd in deze weergave.</p></div>`).join(''):'Nog geen EAP-profielen.';
+    target.querySelectorAll('[data-eap-check]').forEach(b=>b.onclick=async()=>{
+      const output=$('eap-check-'+b.dataset.eapCheck);b.disabled=true;output.textContent='Geïsoleerde syntaxcontrole…';
+      try{
+        const result=await api('/api/eap-profiles/'+b.dataset.eapCheck+'/validate','POST',{});
+        if(output.isConnected){
+          output.textContent=(result.status==='valid'?'EAP-TLS syntax geldig':'EAP-TLS validatie mislukt')+' · FreeRADIUS '+result.engine+' · geen activatie of authenticatietest';
+          output.className=result.status==='valid'?'health-ok':'health-bad';
+        }
+      }catch(e){if(output.isConnected){output.textContent=e.message;output.className='health-bad'}}
+      finally{b.disabled=false;}
+    });
     target.querySelectorAll('[data-eap-edit]').forEach(b=>b.onclick=()=>editEap(data,data.profiles.find(p=>p.id===Number(b.dataset.eapEdit))));
     target.querySelectorAll('[data-eap-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit EAP-conceptprofiel verwijderen?'))return;try{await api('/api/eap-profiles/'+b.dataset.eapDelete,'DELETE');if(page==='EAP-profielen'){render();message('Profiel verwijderd.')}}catch(e){if(page==='EAP-profielen')message(e.message,true)}});
   }catch(e){if(page==='EAP-profielen'&&token===eapRequest)$('eap-list').textContent=e.message}

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import socketserver
 import subprocess
 
@@ -80,7 +81,11 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             line=self.rfile.readline(MAX_REQUEST+1)
             if len(line)<=MAX_REQUEST and line.endswith(b'\n'):
-                status=validate(json.loads(line))
+                request=json.loads(line)
+                if isinstance(request,dict) and request.get('action')=='eap_tls_check':
+                    status=runpy.run_path('/usr/local/bin/eap-check.py')['validate'](request)
+                else:
+                    status=validate(request)
         except (OSError,ValueError,TypeError):
             pass
         try:

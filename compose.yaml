@@ -11,6 +11,7 @@ services:
       - ui-data:/data
       - radius-status:/run/freeradiusui-status:ro
       - validation-socket:/run/freeradiusui-validation
+      - activation-socket:/run/freeradiusui-activation:ro
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -39,9 +40,12 @@ services:
     pull_policy: never
     profiles: [runtime]
     network_mode: none
-    entrypoint: ["/usr/local/bin/radius-start"]
+    entrypoint: ["python3", "/usr/local/bin/radius-supervisor.py"]
+    stop_grace_period: 90s
     volumes:
       - radius-status:/run/freeradiusui-status
+      - activation-socket:/run/freeradiusui-activation
+      - radius-state:/var/lib/freeradiusui-state
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -55,3 +59,5 @@ volumes:
   ui-data:
   radius-status:
   validation-socket:
+  activation-socket:
+  radius-state:

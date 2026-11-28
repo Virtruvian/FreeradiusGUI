@@ -12,6 +12,7 @@ from local_users import LocalUser, user_values, render_users
 from radius_status import read_status
 import config_versions
 import validation_client
+import activation_client
 import json
 from threading import Lock
 validation_lock = Lock()
@@ -104,7 +105,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.4', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.5', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -227,5 +228,65 @@ def config_validate(ident:int):
             raise HTTPException(503,'Validator niet beschikbaar of time-out. Geen nieuwe uitslag opgeslagen.') from None
         with db() as c:
             return config_versions.record_validation(c,ident,status,engine)
+    finally:
+        validation_lock.release()
+
+class ActivationRequest(BaseModel):
+    expected_version:int
+
+def runtime_request(payload,timeout=100):
+    try:
+        return activation_client.request(payload,timeout)
+    except (OSError,ValueError):
+        raise HTTPException(503,'Runtime niet bereikbaar of uitkomst onbekend. Controleer de actieve versie voordat je opnieuw activeert.') from None
+
+def runtime_snapshot(c):
+    active=runtime_request({'action':'status'},timeout=4)
+    if active['status']!='ready' or active['active_version'] is None:
+        raise HTTPException(503,'Runtime niet gereed.')
+    ident=active['active_version']
+    if ident==0:
+        return active,None
+    row=config_versions.get_version(c,ident)
+    if row is None:
+        raise HTTPException(409,'Actieve versie ontbreekt in de lokale historie.')
+    p=json.loads(row['payload'])
+    if activation_client.digest(p['files'])!=active['digest']:
+        raise HTTPException(409,'Actieve configuratie wijkt af van de lokale historie.')
+    return active,p
+
+@app.get('/api/config/active', dependencies=[Depends(auth)])
+def active_config():
+    with db() as c:
+        active,_=runtime_snapshot(c)
+    return {'active_version':active['active_version']}
+
+@app.get('/api/config/versions/{ident}/activation-preview', dependencies=[Depends(auth)])
+def activation_preview(ident:int):
+    with db() as c:
+        row=config_versions.get_version(c,ident)
+        if row is None: raise HTTPException(404,'Kandidaatversie niet gevonden.')
+        active,old=runtime_snapshot(c)
+        new=json.loads(row['payload'])
+        return {'active_version':active['active_version'],'candidate_version':ident,
+                'diff':config_versions.redacted_diff(old,new),
+                'can_activate':row['validation_status']=='valid' and ident!=active['active_version']}
+
+@app.post('/api/config/versions/{ident}/activate', dependencies=[Depends(write)])
+def activate_config(ident:int,item:ActivationRequest):
+    if not validation_lock.acquire(blocking=False):
+        raise HTTPException(409,'Er loopt al een configuratiebewerking.')
+    try:
+        with db() as c:
+            row=config_versions.get_version(c,ident)
+            if row is None: raise HTTPException(404,'Kandidaatversie niet gevonden.')
+            if row['validation_status']!='valid':
+                raise HTTPException(409,'Valideer deze kandidaat eerst.')
+            active,_=runtime_snapshot(c)
+            if active['active_version']!=item.expected_version:
+                raise HTTPException(409,'Actieve versie gewijzigd. Bekijk de vergelijking opnieuw.')
+            files=json.loads(row['payload'])['files']
+        result=runtime_request({'action':'activate','version':ident,'expected_version':item.expected_version,'files':files})
+        return {'status':result['status'],'active_version':result['active_version']}
     finally:
         validation_lock.release()

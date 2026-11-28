@@ -7,7 +7,7 @@ function message(text,error=false){$('message').textContent=text;$('message').cl
 async function api(url,method='GET',body){const headers={};if(method!=='GET'){headers['X-CSRF-Token']=state.csrf;headers['Content-Type']='application/json';}const r=await fetch(url,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});let d;try{d=await r.json()}catch{throw Error('Serverantwoord niet beschikbaar.')}if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Ongeldige invoer.');return d;}
 async function refresh(){state=await api('/api/state');render();}
 function render(){ $('title').textContent=page; $('nav').replaceChildren();for(const [p,icon] of pages){const b=document.createElement('button');b.textContent=icon+'  '+p;b.className=p===page?'active':'';b.onclick=()=>{page=p;$('message').hidden=true;render()};$('nav').append(b);}const root=$('content');if(!state)return;
-if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span class="muted">RADIUS-service</span><span id="radius-health-value" class="metric radius-health" role="status">Status ophalen…</span><span id="radius-health-detail" class="muted">Geïsoleerde testservice</span></div>${[['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients, VLANs en lokale gebruikers. De RADIUS-testservice gebruikt nog geen GUI-configuratie. Er worden geen live wijzigingen toegepast.</p></div>`;paintRadiusHealth(state.radius_health);pollRadiusHealth();return;}
+if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span class="muted">RADIUS-service</span><span id="radius-health-value" class="metric radius-health" role="status">Status ophalen…</span><span id="radius-health-detail" class="muted">Geïsoleerde testservice</span></div>${[['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients, VLANs en lokale gebruikers. De geïsoleerde RADIUS-testservice gebruikt uitsluitend expliciet geactiveerde versies. Bekijk de actieve versie bij Configuratie.</p></div>`;paintRadiusHealth(state.radius_health);pollRadiusHealth();return;}
 if(page==='RADIUS-clients'||page==='VLANs'){const client=page==='RADIUS-clients',items=client?state.clients:state.vlans;root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>${page}</h2><span class="muted">${items.length} conceptrecords</span></div><button id="add">+ Toevoegen</button></div><div class="tablewrap"><table><thead><tr>${(client?['Naam','IP / CIDR','Secret','Acties']:['VLAN ID','Naam','Omschrijving','Acties']).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${(client?[r.name,r.address,'••••••••']:[r.id,r.name,r.description]).map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="small secondary" data-edit="${r.id}">Bewerken</button><button class="small danger" data-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>${items.length?'':'<p>Nog geen records. Voeg er een toe om te beginnen.</p>'}</div>`;$('add').onclick=()=>edit(client);root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(client,items.find(r=>r.id===Number(b.dataset.edit))));root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit conceptrecord verwijderen?'))return;try{await api('/api/'+(client?'clients':'vlans')+'/'+b.dataset.delete,'DELETE');await refresh();message('Record verwijderd.')}catch(e){message(e.message,true)}});return;}
 if(page==='Lokale gebruikers'){renderUsers(root);return;}
 if(page==='Configuratie'){renderConfig(root);return;}
@@ -56,7 +56,7 @@ setInterval(pollRadiusHealth,15000);
 let configRequest=0;
 function renderConfig(root){
   const requestId=++configRequest;
-  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 2 van 3 · genereren en valideren</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van de huidige RADIUS-clients en ingeschakelde lokale gebruikers. VLANs zijn nog alleen een catalogus. Genereren wijzigt de draaiende RADIUS-service niet.</p><span class="tag">KANDIDATEN · GEEN ACTIVATIE</span></div><div class="card"><h2>Configuratiehistorie</h2><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 3 van 3 · gecontroleerd activeren</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van de huidige RADIUS-clients en ingeschakelde lokale gebruikers. VLANs zijn nog alleen een catalogus. Genereren wijzigt de draaiende RADIUS-service niet.</p><span class="tag">GEÏSOLEERDE TESTOMGEVING</span></div><div class="card"><h2>Configuratiehistorie</h2><p id="active-config" class="muted">Actieve versie ophalen…</p><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
   $('generate-version').onclick=async()=>{
     const button=$('generate-version');button.disabled=true;
     try{
@@ -74,6 +74,7 @@ async function loadVersions(requestId){
   try{
     const data=await api('/api/config/versions');
     if(page!=='Configuratie'||requestId!==configRequest||!$('version-list'))return;
+    loadActive(requestId);
     const target=$('version-list');
     target.innerHTML=data.versions.length?`<div class="tablewrap"><table><thead><tr><th>Versie</th><th>Aangemaakt</th><th>Clients</th><th>Gebruikers</th><th>Status</th><th></th></tr></thead><tbody>${data.versions.map(v=>`<tr><td>v${v.id}</td><td>${esc(new Date(v.created_at).toLocaleString())}</td><td>${v.clients}</td><td>${v.users}</td><td>${esc(validationLabel(v.status))}</td><td><button class="small secondary" data-version="${v.id}">Bekijken</button></td></tr>`).join('')}</tbody></table></div>`:'Nog geen kandidaatversies.';
     target.querySelectorAll('[data-version]').forEach(b=>b.onclick=async()=>{
@@ -84,7 +85,8 @@ async function loadVersions(requestId){
 }
 function showVersion(v){
   const target=$('version-detail');if(!target)return;
-  target.innerHTML=`<div class="card"><div class="toolbar"><h2>Versie ${v.id} · wijzigingen</h2><button id="validate-version">Configuratie valideren</button></div><p><strong>${esc(validationLabel(v.status))}</strong>${v.checked_at?" · "+esc(new Date(v.checked_at).toLocaleString())+" · FreeRADIUS "+esc(v.engine):""}</p><p>Validatie controleert de syntaxis, niet de werking van authenticatie. Geen activatie.</p><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre></div>`;
+  target.innerHTML=`<div class="card"><div class="toolbar"><h2>Versie ${v.id} · wijzigingen</h2><button id="validate-version">Configuratie valideren</button></div><p><strong>${esc(validationLabel(v.status))}</strong>${v.checked_at?" · "+esc(new Date(v.checked_at).toLocaleString())+" · FreeRADIUS "+esc(v.engine):""}</p><p>Validatie controleert de syntaxis, niet de werking van authenticatie. Activering is afzonderlijk.</p><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre><div id="activation-panel"></div></div>`;
+  renderActivation(v);
   const button=$('validate-version');
   button.onclick=async()=>{
     button.disabled=true;button.textContent='Valideren…';
@@ -109,3 +111,42 @@ function showVersion(v){
 }
 
 function validationLabel(status){return ({valid:'Syntax geldig',invalid:'Validatie mislukt',unvalidated:'Niet gevalideerd'})[status]||'Status onbekend';}
+
+async function loadActive(requestId){
+  try{
+    const data=await api('/api/config/active');
+    if(page==='Configuratie'&&requestId===configRequest&&$('active-config'))
+      $('active-config').textContent=data.active_version?'Actieve versie: v'+data.active_version:'Actief: lege testbaseline';
+  }catch{if(page==='Configuratie'&&requestId===configRequest&&$('active-config'))$('active-config').textContent='Actieve versie onbekend · runtime niet beschikbaar of bezig';}
+}
+function renderActivation(v){
+  const panel=$('activation-panel');if(!panel)return;
+  panel.innerHTML=`<h2>Activeren / terugrollen</h2><p>Bekijk het verschil met de werkelijk actieve configuratie. De geïsoleerde RADIUS-service wordt kort herstart. Een eerdere geldige kandidaat kan op dezelfde manier worden teruggezet.</p><button id="review-activation" class="secondary">Vergelijk met actief</button><div id="activation-review"></div>`;
+  $('review-activation').onclick=async()=>{
+    const review=$('activation-review');
+    review.textContent='Vergelijking ophalen…';
+    try{
+      const data=await api('/api/config/versions/'+v.id+'/activation-preview');
+      if(!review.isConnected)return;
+      review.replaceChildren();
+      const p=document.createElement('p');p.textContent='Actief: '+(data.active_version?'v'+data.active_version:'lege testbaseline')+' → kandidaat v'+v.id;review.append(p);
+      const pre=document.createElement('pre');pre.textContent=data.diff;review.append(pre);
+      if(!data.can_activate){const note=document.createElement('p');note.textContent='Valideer de kandidaat eerst, of deze versie is al actief.';review.append(note);return;}
+      const b=document.createElement('button');b.textContent='Configuratie v'+v.id+' activeren';review.append(b);
+      b.onclick=async()=>{
+        if(!confirm('Versie '+v.id+' activeren in de geïsoleerde testservice? RADIUS wordt kort herstart.'))return;
+        b.disabled=true;b.textContent='Activeren…';
+        try{
+          const result=await api('/api/config/versions/'+v.id+'/activate','POST',{expected_version:data.active_version});
+          const labels={applied:'Configuratie geactiveerd; healthcheck geslaagd.',rolled_back:'Activatie mislukt; vorige versie hersteld.',rejected:'Kandidaat geweigerd door runtime (controleer gereserveerde namen en loopback-adressen).',conflict:'Actieve versie gewijzigd; vergelijk opnieuw.',error:'Runtimeherstel mislukt; controleer de service.'};
+          if(page==='Configuratie'){
+            message((labels[result.status]||'Uitkomst onbekend')+' Actieve versie: '+(result.active_version===0?'baseline':result.active_version??'onbekend'),result.status!=='applied');
+            await loadActive(configRequest);
+            if(review.isConnected)b.remove();
+          }
+        }catch(e){if(page==='Configuratie')message(e.message,true)}
+        finally{b.disabled=false;b.textContent='Configuratie v'+v.id+' activeren';}
+      };
+    }catch(e){if(review.isConnected)review.textContent=e.message}
+  };
+}

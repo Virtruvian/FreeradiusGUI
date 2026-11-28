@@ -138,3 +138,23 @@ def test_candidate_validation(api,monkeypatch):
     r=api.post(f'/api/config/versions/{ident}/validate')
     assert r.status_code==503 and 'private worker detail' not in r.text
     assert api.get(f'/api/config/versions/{ident}').json()['status']=='valid'
+
+def test_activation_requires_validated_and_expected_version(api,monkeypatch):
+    import activation_client
+    v=api.post('/api/config/versions').json()['version']
+    ident=v['id']
+    def runtime(payload,timeout=100):
+        if payload['action']=='status':
+            return {'status':'ready','active_version':0,'digest':'0'*64}
+        assert payload['action']=='activate' and payload['expected_version']==0
+        assert payload['version']==ident and set(payload['files'])=={'clients.conf','authorize'}
+        return {'status':'applied','active_version':ident,'digest':'0'*64}
+    monkeypatch.setattr(activation_client,'request',runtime)
+    assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':0}).status_code==409
+    with main.db() as c:
+        main.config_versions.record_validation(c,ident,'valid','3.2.7')
+    preview=api.get(f'/api/config/versions/{ident}/activation-preview').json()
+    assert preview['can_activate'] and preview['active_version']==0
+    assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':1}).status_code==409
+    assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':0},headers={'X-CSRF-Token':'wrong'}).status_code==403
+    assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':0}).json()=={'status':'applied','active_version':ident}

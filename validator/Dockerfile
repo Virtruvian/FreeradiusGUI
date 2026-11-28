@@ -11,4 +11,7 @@ RUN chmod 0755 /usr/local/bin/validate /usr/local/bin/test-local-pap /usr/local/
 COPY validation-worker.py /usr/local/bin/validation-worker.py
 RUN chmod 0644 /usr/local/bin/validation-worker.py && python3 -m py_compile /usr/local/bin/validation-worker.py \
     && python3 -c "import runpy; runpy.run_path('/usr/local/bin/validation-worker.py')"
+COPY radius-supervisor.py /usr/local/bin/radius-supervisor.py
+RUN chmod 0644 /usr/local/bin/radius-supervisor.py && python3 -m py_compile /usr/local/bin/radius-supervisor.py \
+    && python3 -c "import runpy; runpy.run_path('/usr/local/bin/radius-supervisor.py')"
 ENTRYPOINT ["/usr/local/bin/validate"]

@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.2.0-dev.4
+# FreeradiusUI — v0.2.0-dev.5
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -103,3 +103,20 @@ sudo docker compose --profile tools ps -a
 ```
 
 Open Configuratie, select a saved version with Bekijken, and click Configuratie valideren. The worker accepts only the generated clients/PAP grammar over a dedicated Unix socket owned by UI UID 10001, checks the exact saved files with freeradius -XC in its own container, and returns a fixed status and package version. Errors suppress raw output to avoid credential leakage. The result is stored separately from the immutable candidate. No runtime is restarted or changed. A previous successful syntax result is historical and does not guarantee validity on another package version or with future runtime-only settings; activation must revalidate against its own runtime. No activation/rollback or functional EAP tests yet. The validator image and runtime image may differ until the runtime is explicitly recreated; engine version is displayed. The validation service holds the most recently tested files in its private container filesystem; use only synthetic data. Stop it with sudo docker compose --profile tools stop validation.
+
+## Isolated candidate activation (milestone 2, step 6)
+
+Build both images, then recreate UI, validation and radius services (radius briefly stops). The runtime remains network_mode none, with no published ports. The root-owned runtime state volume is not mounted in the UI. A separate restricted Unix socket accepts status and generated candidate activation requests only.
+
+Open Configuratie, select a syntax-valid candidate, click Vergelijk met actief, inspect the redacted difference, then explicitly activate. The runtime verifies the allowed syntax, protects its loopback health client, stops the daemon, installs and checks the candidate against the actual installed runtime, starts it, and requires a successful rejection health probe. The previous committed state is kept until the candidate starts successfully; on failure the runtime attempts to restore it. A container restart loads the last committed candidate. Select an earlier valid version and activate it to roll back manually. No UI rollback to the empty baseline yet. No functional positive authentication is checked automatically at activation, so test a known synthetic PAP user separately. No production use.
+
+After updating, run:
+```sh
+sudo docker compose build ui
+sudo docker compose --profile tools build validator
+sudo docker compose --profile tools --profile runtime up -d --no-deps ui validation radius
+sudo docker compose --profile tools --profile runtime ps -a
+sudo docker compose --profile runtime logs --tail=30 radius
+```
+
+Test v1, v2, then v1 again; check active version after restarting radius. All activation requests require previously recorded valid syntax and the expected currently active version. A timeout does not imply failure; refresh active status before retry. Use only synthetic secrets. Rollback failure and crash recovery still require target-host integration testing.

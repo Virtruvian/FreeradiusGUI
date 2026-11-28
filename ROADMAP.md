@@ -15,3 +15,5 @@ ARM64 synthetic PAP baseline and database-backed isolated export tests reported 
 Dashboard live health reported visible on ARM64. Step 4 adds immutable candidate snapshots and redacted comparison against the previous candidate. Candidate validation and activation/rollback are still pending.
 
 Candidate generation and deduplication reported successful on ARM64. Step 5 adds isolated per-version syntax validation from the UI; target-host tests pending. Activation and rollback remain pending.
+
+Per-version GUI syntax validation reported successful on ARM64. Step 6 adds isolated version activation, runtime revalidation, automatic recovery on failed activation, persisted active state and manual reactivation of older valid versions. Target-host verification and failure-path tests pending.

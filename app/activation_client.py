@@ -24,4 +24,4 @@ def request(payload,timeout=100):
     fingerprint=result.get('digest')
     if version is not None and (type(version) is not int or version<0 or not isinstance(fingerprint,str) or not re.fullmatch('[a-f0-9]{64}',fingerprint)):
         raise ValueError('Invalid runtime version')
-    return {'status':result['status'],'active_version':version,'digest':fingerprint if version is not None else None}
+    return {'status':result['status'],'active_version':version,'digest':fingerprint if version is not None else None,'supports_eap':result.get('supports_eap') is True}

@@ -60,7 +60,7 @@ def redacted_diff(old, new):
 def combined_request(snapshot):
     request={'action':'combined_eap_check','files':snapshot['files'],
              'material':snapshot['eap']['material'],'rules':snapshot['eap']['rules']}
-    if len(json.dumps(request,ensure_ascii=True).encode()+b'\n')>1024*1024:
+    if len(json.dumps(request,ensure_ascii=True).encode()+b'\n')>1024*1024-256:
         raise HTTPException(422,'EAP-kandidaat is te groot voor de validator.')
     return request
 

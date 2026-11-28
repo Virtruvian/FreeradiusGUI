@@ -14,10 +14,14 @@ import struct
 import subprocess
 import tempfile
 import time
+import stat
+from cryptography.fernet import Fernet, InvalidToken
 
 grammar=runpy.run_path('/usr/local/bin/validation-worker.py')
 CONFIG=Path('/etc/freeradius/3.0')
 STATE=Path('/var/lib/freeradiusui-state/active.json')
+STATE_KEY=Path('/var/lib/freeradiusui-runtime-key/key')
+RAM=Path('/run/freeradiusui-eap-check')
 SOCKET=Path('/run/freeradiusui-activation/activate.sock')
 HEALTH=Path('/run/freeradiusui/health-secret')
 BASE={'clients.conf':grammar['CLIENT_HEADER'],'authorize':grammar['USER_HEADER']}
@@ -40,21 +44,85 @@ def allowed(files):
             return False
     return True
 
+def combined(files):
+    return isinstance(files,dict) and files.get('action')=='combined_eap_check'
+
+def valid_files(files):
+    if not combined(files):
+        return allowed(files)
+    if set(files)!={'action','files','material','rules'} or not allowed(files['files']):
+        return False
+    try:
+        if len(json.dumps(files,ensure_ascii=True).encode())>MAX_REQUEST-256:
+            return False
+        runpy.run_path('/usr/local/bin/eap-check.py')['material'](files['material'])
+        runpy.run_path('/usr/local/bin/eap-policy.py')['render'](files['rules'])
+        if any(r['identity'].lower()=='freeradiusui-health-probe' for r in files['rules']):
+            return False
+        return True
+    except Exception:
+        return False
+
 def valid_record(record):
     return (isinstance(record,dict) and set(record)=={'version','files'} and
             type(record['version']) is int and 0<=record['version']<=MAX_VERSION and
-            allowed(record['files']) and (record['version']!=0 or record['files']==BASE))
+            valid_files(record['files']) and (record['version']!=0 or record['files']==BASE))
 
 def publish(status):
     subprocess.run(['/usr/local/bin/radius-status',status],check=True,timeout=3,
                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+def state_vault(create=False):
+    STATE_KEY.parent.mkdir(parents=True,exist_ok=True)
+    STATE_KEY.parent.chmod(0o700)
+    try:
+        fd=os.open(STATE_KEY,os.O_RDONLY|os.O_NOFOLLOW)
+    except FileNotFoundError:
+        # Never replace the key of a previously committed encrypted record.
+        if not create or (STATE.exists() and 'encrypted' in json.loads(STATE.read_text(encoding='utf-8'))):
+            raise ValueError('Runtime vault key missing')
+        fd=os.open(STATE_KEY,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'wb') as f:
+            f.write(Fernet.generate_key())
+            f.flush()
+            os.fsync(f.fileno())
+        dfd=os.open(STATE_KEY.parent,os.O_DIRECTORY|os.O_RDONLY)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+        fd=os.open(STATE_KEY,os.O_RDONLY|os.O_NOFOLLOW)
+    with os.fdopen(fd,'rb') as f:
+        st=os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or st.st_mode&0o077:
+            raise ValueError('Unsafe runtime key')
+        return Fernet(f.read(128))
+
+def encode_state(record):
+    if not combined(record['files']):
+        return record
+    raw=json.dumps(record,sort_keys=True,ensure_ascii=True).encode()
+    return {'encrypted':state_vault(create=True).encrypt(raw).decode('ascii'),'schema':2}
+
+def decode_state(envelope):
+    if not isinstance(envelope,dict):
+        raise ValueError('Invalid state')
+    if set(envelope)=={'encrypted','schema'} and envelope['schema']==2:
+        try:
+            record=json.loads(state_vault().decrypt(envelope['encrypted'].encode('ascii')))
+        except (InvalidToken,TypeError,AttributeError) as exc:
+            raise ValueError('Runtime state decryption failed') from None
+        if not isinstance(record,dict) or not combined(record.get('files')):
+            raise ValueError('Invalid encrypted state')
+        return record
+    if combined(envelope.get('files')):
+        raise ValueError('Unencrypted EAP state forbidden')
+    return envelope
 
 def atomic_state(record):
     # The previous committed record remains intact until the atomic rename.
     fd,tmp=tempfile.mkstemp(prefix='.active.',dir=STATE.parent)
     try:
         with os.fdopen(fd,'w',encoding='utf-8') as f:
-            json.dump(record,f,sort_keys=True)
+            json.dump(encode_state(record),f,sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp,STATE)
@@ -70,6 +138,7 @@ def atomic_state(record):
 class Runtime:
     def __init__(self):
         self.child=None
+        self.temp_config=None
         self.stopping=False
         self.current={'version':0,'files':BASE}
         self.secret=secrets.token_hex(32)
@@ -85,6 +154,9 @@ class Runtime:
                 self.child.kill()
                 self.child.wait(timeout=5)
         self.child=None
+        if self.temp_config is not None:
+            self.temp_config.cleanup()
+            self.temp_config=None
 
     def install(self,record):
         # Only called with the daemon stopped. Never overwrite live files.
@@ -95,18 +167,33 @@ class Runtime:
                 f'    secret = {self.secret}\n'
                 '    require_message_authenticator = yes\n    limit_proxy_state = yes\n}\n')
         gid=grp.getgrnam('freerad').gr_gid
-        for path,text in ((CONFIG/'clients.conf',files['clients.conf']+health),
-                          (CONFIG/'mods-config/files/authorize',files['authorize'])):
-            path.write_text(text,encoding='utf-8')
-            os.chown(path,0,gid)
-            os.chmod(path,0o640)
-        subprocess.run(['freeradius','-XC'],check=True,timeout=20,
+        conf=CONFIG
+        if combined(files):
+            if not RAM.is_mount():
+                raise ValueError('Runtime tmpfs required')
+            check=runpy.run_path('/usr/local/bin/eap-check.py')
+            chain,key,roots=check['material'](files['material'])
+            rendered=runpy.run_path('/usr/local/bin/eap-policy.py')['render'](files['rules'])
+            self.temp_config=tempfile.TemporaryDirectory(prefix='runtime-',dir=RAM)
+            conf=check['prepare_config'](Path(self.temp_config.name),chain,key,roots,gid)
+            check['write'](conf/'sites-enabled/freeradiusui_eap_deny',rendered.encode(),gid)
+            files=files['files']
+            check['write'](conf/'clients.conf',(files['clients.conf']+health).encode(),gid)
+            check['write'](conf/'mods-config/files/authorize',files['authorize'].encode(),gid)
+        else:
+            for path,text in ((conf/'clients.conf',files['clients.conf']+health),
+                              (conf/'mods-config/files/authorize',files['authorize'])):
+                path.write_text(text,encoding='utf-8')
+                os.chown(path,0,gid)
+                os.chmod(path,0o640)
+        subprocess.run(['freeradius','-XC','-d',str(conf)],check=True,timeout=20,
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return conf
 
     def start(self,record):
         publish('starting')
-        self.install(record)
-        self.child=subprocess.Popen(['freeradius','-f'],stdin=subprocess.DEVNULL,
+        conf=self.install(record)
+        self.child=subprocess.Popen(['freeradius','-f','-d',str(conf)],stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         for _ in range(3):
             time.sleep(1)
@@ -126,14 +213,14 @@ class Runtime:
         HEALTH.chmod(0o600)
         if STATE.exists():
             if STATE.stat().st_size>MAX_REQUEST*2: raise ValueError('Invalid state size')
-            self.current=json.loads(STATE.read_text(encoding='utf-8'))
+            self.current=decode_state(json.loads(STATE.read_text(encoding='utf-8')))
         if not valid_record(self.current):
             raise ValueError('Invalid persisted state')
         self.start(self.current)
 
     def result(self,status):
         return {'status':status,'active_version':self.current['version'] if self.alive() else None,
-                'digest':digest(self.current['files']) if self.alive() else None}
+                'digest':digest(self.current['files']) if self.alive() else None,'supports_eap':True}
 
     def apply(self,request):
         if set(request)!={'action','version','expected_version','files'}:
@@ -146,6 +233,12 @@ class Runtime:
         if record==self.current:
             return self.result('applied')
         previous=self.current
+        if combined(record['files']):
+            try:
+                if not RAM.is_mount():return self.result('rejected')
+                state_vault(create=True)
+            except (OSError,ValueError,TypeError):
+                return self.result('rejected')
         try:
             self.stop()
             self.start(record)

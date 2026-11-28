@@ -117,7 +117,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.5', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.6', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -266,6 +266,9 @@ def runtime_request(payload,timeout=100):
     except (OSError,ValueError):
         raise HTTPException(503,'Runtime niet bereikbaar of uitkomst onbekend. Controleer de actieve versie voordat je opnieuw activeert.') from None
 
+def runtime_files(snapshot):
+    return config_versions.combined_request(snapshot) if snapshot['schema']==2 else snapshot['files']
+
 def runtime_snapshot(c):
     active=runtime_request({'action':'status'},timeout=4)
     if active['status']!='ready' or active['active_version'] is None:
@@ -276,10 +279,8 @@ def runtime_snapshot(c):
     row=config_versions.get_version(c,ident)
     if row is None:
         raise HTTPException(409,'Actieve versie ontbreekt in de lokale historie.')
-    p=json.loads(row['payload'])
-    if p['schema']!=1:
-        raise HTTPException(409,'Actieve versie heeft een nog niet ondersteund schema.')
-    if activation_client.digest(p['files'])!=active['digest']:
+    p=config_versions.unseal(c,json.loads(row['payload']))
+    if activation_client.digest(runtime_files(p))!=active['digest']:
         raise HTTPException(409,'Actieve configuratie wijkt af van de lokale historie.')
     return active,p
 
@@ -294,10 +295,10 @@ def activation_preview(ident:int):
     with db() as c:
         row=config_versions.get_version(c,ident)
         if row is None: raise HTTPException(404,'Kandidaatversie niet gevonden.')
-        new=json.loads(row['payload'])
-        if new['schema']!=1:
-            raise HTTPException(409,'EAP-activatie is nog niet beschikbaar.')
+        new=config_versions.unseal(c,json.loads(row['payload']))
         active,old=runtime_snapshot(c)
+        if new['schema']==2 and not active.get('supports_eap'):
+            raise HTTPException(409,'Werk eerst de RADIUS-runtime bij voor EAP-activatie.')
         return {'active_version':active['active_version'],'candidate_version':ident,
                 'diff':config_versions.redacted_diff(old,new),
                 'can_activate':row['validation_status']=='valid' and ident!=active['active_version']}
@@ -310,15 +311,18 @@ def activate_config(ident:int,item:ActivationRequest):
         with db() as c:
             row=config_versions.get_version(c,ident)
             if row is None: raise HTTPException(404,'Kandidaatversie niet gevonden.')
-            if json.loads(row['payload'])['schema']!=1:
-                raise HTTPException(409,'EAP-activatie is nog niet beschikbaar.')
+            snapshot=config_versions.unseal(c,json.loads(row['payload']))
             if row['validation_status']!='valid':
                 raise HTTPException(409,'Valideer deze kandidaat eerst.')
             active,_=runtime_snapshot(c)
+            if snapshot['schema']==2 and not active.get('supports_eap'):
+                raise HTTPException(409,'Werk eerst de RADIUS-runtime bij voor EAP-activatie.')
             if active['active_version']!=item.expected_version:
                 raise HTTPException(409,'Actieve versie gewijzigd. Bekijk de vergelijking opnieuw.')
-            files=json.loads(row['payload'])['files']
+            files=runtime_files(snapshot)
         result=runtime_request({'action':'activate','version':ident,'expected_version':item.expected_version,'files':files})
+        if result['status']=='applied' and (result['active_version']!=ident or result['digest']!=activation_client.digest(files)):
+            raise HTTPException(503,'Activatie-uitkomst wijkt af. Controleer de actieve versie.')
         return {'status':result['status'],'active_version':result['active_version']}
     finally:
         validation_lock.release()

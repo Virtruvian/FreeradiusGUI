@@ -148,7 +148,7 @@ def test_activation_requires_validated_and_expected_version(api,monkeypatch):
             return {'status':'ready','active_version':0,'digest':'0'*64}
         assert payload['action']=='activate' and payload['expected_version']==0
         assert payload['version']==ident and set(payload['files'])=={'clients.conf','authorize'}
-        return {'status':'applied','active_version':ident,'digest':'0'*64}
+        return {'status':'applied','active_version':ident,'digest':activation_client.digest(payload['files'])}
     monkeypatch.setattr(activation_client,'request',runtime)
     assert api.post(f'/api/config/versions/{ident}/activate',json={'expected_version':0}).status_code==409
     with main.db() as c:
@@ -368,8 +368,29 @@ def test_eap_drafts(api,tmp_path,monkeypatch):
     assert result.status_code==200 and result.json()['status']=='valid'
     snap['version']=result.json()
     assert secret not in result.text and 'BEGIN PRIVATE KEY' not in result.text
+    import activation_client
+    active={'status':'ready','active_version':0,'digest':'0'*64,'supports_eap':False}
+    def fake_runtime(payload,timeout=100):
+        if payload['action']=='status':
+            return dict(active)
+        assert payload['action']=='activate' and payload['expected_version']==active['active_version']
+        if payload['version']==sid:
+            assert payload['files']==config_versions.combined_request(saved)
+        else:
+            assert set(payload['files'])=={'clients.conf','authorize'}
+        active.update(active_version=payload['version'],digest=activation_client.digest(payload['files']))
+        return {**active,'status':'applied'}
+    monkeypatch.setattr(activation_client,'request',fake_runtime)
     assert api.get(f'/api/config/versions/{sid}/activation-preview').status_code==409
-    assert api.post(f'/api/config/versions/{sid}/activate',json={'expected_version':0}).status_code==409
+    active['supports_eap']=True
+    assert api.get(f'/api/config/versions/{sid}/activation-preview').json()['can_activate']
+    assert api.post(f'/api/config/versions/{sid}/activate',json={'expected_version':1}).status_code==409
+    assert api.post(f'/api/config/versions/{sid}/activate',json={'expected_version':0}).json()['status']=='applied'
+    assert api.get('/api/config/active').json()['active_version']==sid
+    with main.db() as c:
+        config_versions.record_validation(c,before,'valid','3.2.7')
+    assert api.get(f'/api/config/versions/{before}/activation-preview').json()['can_activate']
+    assert api.post(f'/api/config/versions/{before}/activate',json={'expected_version':sid}).json()['status']=='applied'
     assert api.post('/api/network-policies/simulate',json={**sim,'certificate_cn':'other'}).json()['decision']=='deny'
     assert api.delete('/api/vlans/100').status_code==409
     assert api.delete(f'/api/eap-profiles/{ident}').status_code==409

@@ -45,10 +45,13 @@ services:
     network_mode: none
     entrypoint: ["python3", "/usr/local/bin/radius-supervisor.py"]
     stop_grace_period: 90s
+    tmpfs:
+      - /run/freeradiusui-eap-check:rw,noexec,nosuid,nodev,size=32m,mode=0755
     volumes:
       - radius-status:/run/freeradiusui-status
       - activation-socket:/run/freeradiusui-activation
       - radius-state:/var/lib/freeradiusui-state
+      - radius-runtime-key:/var/lib/freeradiusui-runtime-key
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -64,4 +67,5 @@ volumes:
   validation-socket:
   activation-socket:
   radius-state:
+  radius-runtime-key:
   identity-keys:

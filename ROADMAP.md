@@ -23,3 +23,5 @@ User reported activation and rollback working on ARM64. Forced activation failur
 Public certificate import reported successful on ARM64. Step 2 adds encrypted server identity import (PKCS#12 and PEM), matching and chain ordering. CSR and EAP integration remain pending.
 
 PKCS#12 import with a two-certificate chain reported successful on ARM64. Step 3 adds CSR creation, download and completion with a signed certificate. EAP trust assignment remains pending.
+
+CSR lifecycle reported successful on ARM64. Milestone 4 step 1 adds EAP-TLS draft profiles and explicit root-CA selection with protected references. Runtime rendering, client identity binding, authorization, EAP handshake tests and PEAP remain pending.

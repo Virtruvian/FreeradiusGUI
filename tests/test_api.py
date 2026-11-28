@@ -272,3 +272,48 @@ def test_csr_lifecycle(api,tmp_path,monkeypatch):
     assert api.get('/api/csr-requests').json()['requests']==[]
     assert api.get('/api/server-identities').json()['identities'][0]['name']=='CSR lab'
     assert api.get(path+'/download').status_code==404
+
+def test_eap_drafts(api,tmp_path,monkeypatch):
+    import base64
+    import server_identities as si
+    from datetime import datetime,timedelta,timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes,serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
+    monkeypatch.setattr(si,'KEY_FILE',tmp_path/'identity.key')
+    now=datetime.now(timezone.utc)
+    ca=ec.generate_private_key(ec.SECP256R1())
+    key=ec.generate_private_key(ec.SECP256R1())
+    root_name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'Lab Root')])
+    leaf_name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'radius.example.test')])
+    def make(pub,subject,issuer,signer,is_ca,serial):
+        b=(x509.CertificateBuilder().subject_name(subject).issuer_name(issuer)
+            .public_key(pub).serial_number(serial).not_valid_before(now-timedelta(days=1))
+            .not_valid_after(now+timedelta(days=90)).add_extension(x509.BasicConstraints(ca=is_ca,path_length=None),True))
+        if not is_ca:b=b.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False)
+        return b.sign(signer,hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+    root=make(ca.public_key(),root_name,root_name,ca,True,1)
+    leaf=make(key.public_key(),leaf_name,root_name,ca,False,2)
+    def b64(raw):return base64.b64encode(raw).decode()
+    ca_id=api.post('/api/certificates',json={'name':'Lab Root','data':b64(root)}).json()['id']
+    bad_id=api.post('/api/certificates',json={'name':'Not CA','data':b64(leaf)}).json()['id']
+    identity=api.post('/api/server-identities',json={'name':'Server','format':'pem','data':b64(leaf+root),'key':b64(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))}).json()['id']
+    body={'name':'WiFi TLS','identity_id':identity,'ca_ids':[ca_id]}
+    before=api.post('/api/config/versions').json()['version']['id']
+    assert api.post('/api/eap-profiles',json={**body,'ca_ids':[bad_id]}).status_code==422
+    assert api.post('/api/eap-profiles',json=body,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    r=api.post('/api/eap-profiles',json=body)
+    assert r.status_code==201
+    profile=r.json()
+    assert profile['status']=='draft' and profile['references_eligible']
+    assert 'encrypted_key' not in r.text
+    ident=profile['id']
+    assert api.get('/api/eap-profiles',auth=('admin','wrong')).status_code==401
+    assert api.delete(f'/api/certificates/{ca_id}').status_code==409
+    assert api.delete(f'/api/server-identities/{identity}').status_code==409
+    assert api.put(f'/api/eap-profiles/{ident}',json={**body,'name':'Wired TLS'}).status_code==200
+    assert api.post('/api/config/versions').json()['version']['id']==before
+    assert api.delete(f'/api/eap-profiles/{ident}').status_code==200
+    assert api.delete(f'/api/certificates/{ca_id}').status_code==200
+    assert api.delete(f'/api/server-identities/{identity}').status_code==200

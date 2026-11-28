@@ -16,6 +16,7 @@ import activation_client
 import certificates
 import server_identities
 import csr_requests
+import eap_profiles
 from fastapi.responses import Response
 import json
 from threading import Lock
@@ -35,6 +36,7 @@ async def validation_error(request, exc):
 def db():
     with closing(sqlite3.connect(DB)) as conn, conn:
         conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA foreign_keys=ON')
         conn.execute('CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, address TEXT UNIQUE NOT NULL, secret TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS vlans (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS local_users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password_hash TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
@@ -42,6 +44,7 @@ def db():
         certificates.init_certificates(conn)
         server_identities.init_identities(conn)
         csr_requests.init_requests(conn)
+        eap_profiles.init_profiles(conn)
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -112,7 +115,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.3.0-dev.3', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.1', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -324,6 +327,9 @@ def certificate_rename(ident:int,item:certificates.CertificateRename):
 @app.delete('/api/certificates/{ident}', dependencies=[Depends(write)])
 def certificate_delete(ident:int):
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM eap_profile_cas WHERE ca_id=?',(ident,)).fetchone():
+            raise HTTPException(409,'In gebruik door een EAP-profiel. Pas het profiel eerst aan.')
         if not c.execute('DELETE FROM certificate_bundles WHERE id=?',(ident,)).rowcount:
             raise HTTPException(404,'Certificaatbundel niet gevonden.')
     return {'ok':True}
@@ -355,6 +361,9 @@ def identity_rename(ident:int,item:certificates.CertificateRename):
 @app.delete('/api/server-identities/{ident}', dependencies=[Depends(write)])
 def identity_delete(ident:int):
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM eap_profiles WHERE identity_id=?',(ident,)).fetchone():
+            raise HTTPException(409,'In gebruik door een EAP-profiel. Pas het profiel eerst aan.')
         if not c.execute('DELETE FROM server_identities WHERE id=?',(ident,)).rowcount:
             raise HTTPException(404,'Serveridentiteit niet gevonden.')
     return {'ok':True}
@@ -395,4 +404,35 @@ def csr_delete(ident:int):
     with db() as c:
         if not c.execute('DELETE FROM csr_requests WHERE id=?',(ident,)).rowcount:
             raise HTTPException(404,'Certificaataanvraag niet gevonden.')
+    return {'ok':True}
+
+@app.get('/api/eap-profiles', dependencies=[Depends(auth)])
+def eap_list():
+    with db() as c:
+        return {'profiles':[eap_profiles.describe(c,r) for r in c.execute('SELECT * FROM eap_profiles ORDER BY name')],
+                **eap_profiles.options(c)}
+
+@app.post('/api/eap-profiles', dependencies=[Depends(write)], status_code=201)
+def eap_create(item:eap_profiles.ProfileInput):
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return eap_profiles.save(c,item)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Naam van EAP-profiel bestaat al.') from None
+
+@app.put('/api/eap-profiles/{ident}', dependencies=[Depends(write)])
+def eap_update(ident:int,item:eap_profiles.ProfileInput):
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return eap_profiles.save(c,item,ident)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,'Naam van EAP-profiel bestaat al.') from None
+
+@app.delete('/api/eap-profiles/{ident}', dependencies=[Depends(write)])
+def eap_delete(ident:int):
+    with db() as c:
+        if not c.execute('DELETE FROM eap_profiles WHERE id=?',(ident,)).rowcount:
+            raise HTTPException(404,'EAP-profiel niet gevonden.')
     return {'ok':True}

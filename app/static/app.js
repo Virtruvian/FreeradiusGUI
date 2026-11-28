@@ -10,6 +10,7 @@ function render(){ $('title').textContent=page; $('nav').replaceChildren();for(c
 if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span class="muted">RADIUS-service</span><span id="radius-health-value" class="metric radius-health" role="status">Status ophalen…</span><span id="radius-health-detail" class="muted">Geïsoleerde testservice</span></div>${[['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients, VLANs en lokale gebruikers. De geïsoleerde RADIUS-testservice gebruikt uitsluitend expliciet geactiveerde versies. Bekijk de actieve versie bij Configuratie.</p></div>`;paintRadiusHealth(state.radius_health);pollRadiusHealth();return;}
 if(page==='RADIUS-clients'||page==='VLANs'){const client=page==='RADIUS-clients',items=client?state.clients:state.vlans;root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>${page}</h2><span class="muted">${items.length} conceptrecords</span></div><button id="add">+ Toevoegen</button></div><div class="tablewrap"><table><thead><tr>${(client?['Naam','IP / CIDR','Secret','Acties']:['VLAN ID','Naam','Omschrijving','Acties']).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${(client?[r.name,r.address,'••••••••']:[r.id,r.name,r.description]).map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="small secondary" data-edit="${r.id}">Bewerken</button><button class="small danger" data-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>${items.length?'':'<p>Nog geen records. Voeg er een toe om te beginnen.</p>'}</div>`;$('add').onclick=()=>edit(client);root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(client,items.find(r=>r.id===Number(b.dataset.edit))));root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit conceptrecord verwijderen?'))return;try{await api('/api/'+(client?'clients':'vlans')+'/'+b.dataset.delete,'DELETE');await refresh();message('Record verwijderd.')}catch(e){message(e.message,true)}});return;}
 if(page==='Certificaten'){renderCertificates(root);return;}
+if(page==='EAP-profielen'){renderEap(root);return;}
 if(page==='Lokale gebruikers'){renderUsers(root);return;}
 if(page==='Configuratie'){renderConfig(root);return;}
 const descriptions={'Certificaten':'Importeren, ketens, sleutelbeheer en CSR-generatie.','EAP-profielen':'EAP-TLS en PEAP-MSCHAPv2, later eventueel EAP-TTLS.','Active Directory':'Optionele domeinkoppeling en groepsselectie.','Lokale gebruikers':'Lokale accounts onafhankelijk van AD.','Netwerkbeleid':'Geordende allow/deny-regels en VLAN-toewijzing.','Live logging':'Authenticatieresultaten en foutdiagnose.','Instellingen':'HTTPS, beheeraccounts en back-ups.'};root.innerHTML=`<div class="card"><h2>${page}</h2><p>${esc(descriptions[page])}</p><span class="tag">GEPLAND · nog niet geïmplementeerd</span></div>`;
@@ -264,6 +265,39 @@ function editCSR(record){
       if(page==='Certificaten'){render();message(record?'Serveridentiteit voltooid. Nog niet actief.':'CSR aangemaakt. Download de aanvraag om deze te laten ondertekenen.');}
     }catch(e){alert(e.message)}
     finally{button.disabled=false;}
+  };
+  $('modal').showModal();
+}
+
+let eapRequest=0;
+async function renderEap(root){
+  const token=++eapRequest;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>EAP-profielen</h2><span class="muted">EAP-TLS · certificaatauthenticatie</span></div><button id="eap-add" disabled>+ Profiel toevoegen</button></div><p>Selecteer een serveridentiteit en expliciete vertrouwde root-CA’s voor clientcertificaten. TLS minimaal 1.2; clientcertificaat verplicht. Een geldig certificaat alleen geeft geen toegang.</p><span class="tag">CONCEPT · GEEN RUNTIME-KOPPELING</span></div><div class="card" id="eap-list">Profielen ophalen…</div>`;
+  try{
+    const data=await api('/api/eap-profiles');
+    if(page!=='EAP-profielen'||token!==eapRequest)return;
+    $('eap-add').disabled=false;$('eap-add').onclick=()=>editEap(data);
+    const target=$('eap-list');
+    target.innerHTML=data.profiles.length?data.profiles.map(p=>`<div class="cert-entry"><div class="toolbar"><strong>${esc(p.name)}</strong><div><button class="small secondary" data-eap-edit="${p.id}">Bewerken</button> <button class="small danger" data-eap-delete="${p.id}">Verwijder</button></div></div><p class="muted">EAP-TLS · TLS minimaal 1.2 · clientcertificaat verplicht</p><dl><dt>Serveridentiteit</dt><dd>${esc(p.identity_name)}</dd><dt>Root-CA’s</dt><dd>${esc(p.ca_names.join(', '))}</dd><dt>Status</dt><dd>Concept · ${p.references_eligible?'certificaatselectie beschikbaar':'controleer certificaatselectie'}</dd></dl><p class="muted">Identiteitsbinding, autorisatie en runtimevalidatie moeten nog worden ingericht.</p></div>`).join(''):'Nog geen EAP-profielen.';
+    target.querySelectorAll('[data-eap-edit]').forEach(b=>b.onclick=()=>editEap(data,data.profiles.find(p=>p.id===Number(b.dataset.eapEdit))));
+    target.querySelectorAll('[data-eap-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit EAP-conceptprofiel verwijderen?'))return;try{await api('/api/eap-profiles/'+b.dataset.eapDelete,'DELETE');if(page==='EAP-profielen'){render();message('Profiel verwijderd.')}}catch(e){if(page==='EAP-profielen')message(e.message,true)}});
+  }catch(e){if(page==='EAP-profielen'&&token===eapRequest)$('eap-list').textContent=e.message}
+}
+function editEap(data,record){
+  const identities=data.identities.filter(x=>x.eligible);
+  const roots=data.roots.filter(x=>x.eligible);
+  if(!identities.length||!roots.length){message('Importeer eerst een geldig servercertificaat met serverAuth en een afzonderlijk geldig root-CA-certificaat.',true);return;}
+  $('modal-title').textContent=record?'EAP-TLS-profiel bewerken':'EAP-TLS-profiel toevoegen';
+  $('fields').innerHTML=`<label for="eap-name">Profielnaam</label><input id="eap-name" required maxlength="80" value="${esc(record?.name)}"><label for="eap-identity">Serveridentiteit</label><select id="eap-identity" required><option value="">Selecteer servercertificaat</option>${identities.map(x=>`<option value="${x.id}" ${record?.identity_id===x.id?'selected':''}>${esc(x.name+' · '+x.subject)}</option>`).join('')}</select><p><strong>Vertrouwde root-CA’s (clientcertificaten)</strong></p><p class="muted">Selecteer expliciet maximaal acht CA’s. De serverketen wordt niet automatisch vertrouwd.</p>${roots.map(x=>`<label class="eap-ca-option"><input type="checkbox" name="eap-ca" value="${x.id}" ${record?.ca_ids.includes(x.id)?'checked':''}> ${esc(x.name+' · '+x.subject)}<small>${esc(x.sha256)}</small></label>`).join('')}<p class="muted">EAP-TLS · TLS minimaal 1.2 · clientcertificaat verplicht. Opslaan maakt alleen een concept.</p>`;
+  $('editor').onsubmit=async e=>{
+    e.preventDefault();const button=$('editor').querySelector('[type=submit]');button.disabled=true;
+    try{
+      const payload={name:$('eap-name').value,identity_id:Number($('eap-identity').value),ca_ids:[...$('fields').querySelectorAll('[name=eap-ca]:checked')].map(x=>Number(x.value))};
+      if(!payload.ca_ids.length)throw Error('Selecteer minimaal één root-CA.');
+      await api('/api/eap-profiles'+(record?'/'+record.id:''),record?'PUT':'POST',payload);
+      $('modal').close();$('fields').replaceChildren();
+      if(page==='EAP-profielen'){render();message('EAP-profiel opgeslagen als concept.');}
+    }catch(e){alert(e.message)}finally{button.disabled=false;}
   };
   $('modal').showModal();
 }

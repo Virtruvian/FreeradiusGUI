@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.3.0-dev.3
+# FreeradiusUI — v0.4.0-dev.1
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -132,3 +132,7 @@ Import PFX/P12 or a certificate (PEM chain or DER) and one PEM private key from 
 ## Certificate requests (milestone 3, step 3)
 
 Under Certificaten > Certificaataanvragen (CSR), create an RSA or EC server request with a DNS common name and optional extra DNS SANs. Download the public CSR and have a CA sign it; upload a leaf certificate or leaf-first PEM chain to the pending request. Completion requires all requested DNS SANs, explicit serverAuth EKU, matching key and acceptable server certificate/chain. Additional DNS names may be present. The pending request is removed only after the new server identity has been stored in the same transaction. The encrypted pending key uses the existing identity-keys volume. No private-key download, CA signing, trust assignment, PKIX path validation or EAP activation. Rebuild only UI. Use synthetic data.
+
+## EAP-TLS draft profiles (milestone 4, step 1)
+
+Under EAP-profielen create, edit or delete a draft profile. Select a current server identity with explicit serverAuth EKU and one to eight individually imported, currently valid self-signed root CA certificates. The backend checks the stored private key matches the server certificate. CA fingerprints cannot repeat. Referenced certificates cannot be deleted until profiles are changed or removed. TLS minimum 1.2 and required client certificates are fixed design settings, not yet applied to FreeRADIUS. No implicit trust, no complete PKIX or revocation checking, no client identity binding or authorization yet. Profiles are deliberately excluded from generated runtime candidates until the EAP runtime pipeline exists. Existing PAP runtime is untouched. Rebuild only UI; use synthetic data.

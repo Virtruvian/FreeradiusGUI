@@ -340,13 +340,50 @@ def test_eap_drafts(api,tmp_path,monkeypatch):
     assert api.delete('/api/network-policies/'+str(d.json()['id'])).status_code==200
     decision=api.post('/api/network-policies/simulate',json=sim).json()
     assert decision['decision']=='allow' and decision['vlan_id']==100
+    import json
+    from main import config_versions
+    secret='SyntheticSnapshotSecret001'
+    assert api.post('/api/clients',json={'name':'LabAP','address':'192.0.2.1','secret':secret}).status_code==201
+    request={'profile_id':ident}
+    assert api.post('/api/config/versions',json=request,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    snap=api.post('/api/config/versions',json=request).json()
+    assert snap['created'] and snap['version']['mode']=='eap_tls'
+    sid=snap['version']['id']
+    assert secret not in str(snap) and 'PRIVATE KEY' not in str(snap) and 'encrypted' not in str(snap)
+    assert '"vlan_id": 100' in snap['version']['preview']['eap']
+    assert not api.post('/api/config/versions',json=request).json()['created']
+    with main.db() as c:
+        envelope=json.loads(c.execute('SELECT payload FROM config_versions WHERE id=?',(sid,)).fetchone()[0])
+        assert set(envelope)=={'schema','clients_count','users_count','preview','encrypted'}
+        assert secret not in json.dumps(envelope) and 'BEGIN PRIVATE KEY' not in json.dumps(envelope)
+        saved=config_versions.unseal(c,envelope)
+        assert secret in saved['files']['clients.conf'] and 'BEGIN PRIVATE KEY' in saved['eap']['material']['private_key']
+        assert saved['eap']['rules'][0]['vlan_id']==100
+    assert api.post(f'/api/config/versions/{sid}/validate').status_code==409
+    assert api.get(f'/api/config/versions/{sid}/activation-preview').status_code==409
+    assert api.post(f'/api/config/versions/{sid}/activate',json={'expected_version':0}).status_code==409
     assert api.post('/api/network-policies/simulate',json={**sim,'certificate_cn':'other'}).json()['decision']=='deny'
     assert api.delete('/api/vlans/100').status_code==409
     assert api.delete(f'/api/eap-profiles/{ident}').status_code==409
     assert api.put('/api/network-policies/'+str(a.json()['id']),json={**rule,'enabled':False}).status_code==200
     assert api.post('/api/network-policies/simulate',json=sim).json()['decision']=='deny'
+    changed=api.post('/api/config/versions',json=request).json()
+    assert changed['created'] and changed['version']['id']!=sid
+    assert '"enabled": false' in changed['version']['preview']['eap']
+    assert api.get(f'/api/config/versions/{sid}').json()==snap['version']
     assert api.delete('/api/network-policies/'+str(a.json()['id'])).status_code==200
     assert api.delete('/api/vlans/100').status_code==200
     assert api.delete(f'/api/eap-profiles/{ident}').status_code==200
     assert api.delete(f'/api/certificates/{ca_id}').status_code==200
     assert api.delete(f'/api/server-identities/{identity}').status_code==200
+    assert api.get(f'/api/config/versions/{sid}').json()==snap['version']
+    with main.db() as c:
+        assert config_versions.unseal(c,envelope)==saved
+    # Retained candidates still need the old vault after source removal.
+    si.KEY_FILE.unlink()
+    with main.db() as c:
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc:
+            si.vault(c,create=True)
+        assert exc.value.status_code==503
+        assert not si.KEY_FILE.exists()

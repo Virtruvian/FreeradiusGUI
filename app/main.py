@@ -5,7 +5,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from local_users import LocalUser, user_values, render_users
@@ -117,7 +117,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.3', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.4', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -223,11 +223,14 @@ def config_detail(ident:int):
             raise HTTPException(404,'Kandidaatversie niet gevonden.')
         return config_versions.version_detail(row)
 
+class CandidateRequest(BaseModel):
+    profile_id: int | None = Field(default=None,gt=0,strict=True)
+
 @app.post('/api/config/versions', dependencies=[Depends(write)])
-def config_create():
+def config_create(item: CandidateRequest | None = None):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        version,created=config_versions.create_version(c,render_clients,render_users)
+        version,created=config_versions.create_version(c,render_clients,render_users,item.profile_id if item else None)
         return {'created':created,'version':version}
 
 @app.post('/api/config/versions/{ident}/validate', dependencies=[Depends(write)])
@@ -239,7 +242,10 @@ def config_validate(ident:int):
             row=config_versions.get_version(c,ident)
             if row is None:
                 raise HTTPException(404,'Kandidaatversie niet gevonden.')
-            files=json.loads(row['payload'])['files']
+            payload=json.loads(row['payload'])
+            if payload['schema']!=1:
+                raise HTTPException(409,'EAP-kandidaatvalidatie is nog niet beschikbaar.')
+            files=payload['files']
         try:
             status,engine=validation_client.validate_files(files)
         except (OSError,ValueError):
@@ -269,6 +275,8 @@ def runtime_snapshot(c):
     if row is None:
         raise HTTPException(409,'Actieve versie ontbreekt in de lokale historie.')
     p=json.loads(row['payload'])
+    if p['schema']!=1:
+        raise HTTPException(409,'Actieve versie heeft een nog niet ondersteund schema.')
     if activation_client.digest(p['files'])!=active['digest']:
         raise HTTPException(409,'Actieve configuratie wijkt af van de lokale historie.')
     return active,p
@@ -284,8 +292,10 @@ def activation_preview(ident:int):
     with db() as c:
         row=config_versions.get_version(c,ident)
         if row is None: raise HTTPException(404,'Kandidaatversie niet gevonden.')
-        active,old=runtime_snapshot(c)
         new=json.loads(row['payload'])
+        if new['schema']!=1:
+            raise HTTPException(409,'EAP-activatie is nog niet beschikbaar.')
+        active,old=runtime_snapshot(c)
         return {'active_version':active['active_version'],'candidate_version':ident,
                 'diff':config_versions.redacted_diff(old,new),
                 'can_activate':row['validation_status']=='valid' and ident!=active['active_version']}
@@ -298,6 +308,8 @@ def activate_config(ident:int,item:ActivationRequest):
         with db() as c:
             row=config_versions.get_version(c,ident)
             if row is None: raise HTTPException(404,'Kandidaatversie niet gevonden.')
+            if json.loads(row['payload'])['schema']!=1:
+                raise HTTPException(409,'EAP-activatie is nog niet beschikbaar.')
             if row['validation_status']!='valid':
                 raise HTTPException(409,'Valideer deze kandidaat eerst.')
             active,_=runtime_snapshot(c)

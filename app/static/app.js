@@ -59,11 +59,13 @@ setInterval(pollRadiusHealth,15000);
 let configRequest=0;
 function renderConfig(root){
   const requestId=++configRequest;
-  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 3 van 3 · gecontroleerd activeren</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van de huidige RADIUS-clients en ingeschakelde lokale gebruikers. VLANs zijn nog alleen een catalogus. Genereren wijzigt de draaiende RADIUS-service niet.</p><span class="tag">GEÏSOLEERDE TESTOMGEVING</span></div><div class="card"><h2>Configuratiehistorie</h2><p id="active-config" class="muted">Actieve versie ophalen…</p><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 3 van 3 · gecontroleerd activeren</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van clients en lokale gebruikers, optioneel met één EAP-TLS-profiel en bijbehorende netwerkregels. Een EAP-kandidaat wordt versleuteld opgeslagen; validatie en activatie van die versie volgen later.</p><label for="candidate-profile">Configuratietype / EAP-profiel</label><select id="candidate-profile"><option value="">Alleen PAP (bestaande werking)</option></select><p class="muted" id="candidate-profile-status">EAP-profielen ophalen…</p><span class="tag">GEÏSOLEERDE TESTOMGEVING</span></div><div class="card"><h2>Configuratiehistorie</h2><p id="active-config" class="muted">Actieve versie ophalen…</p><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
+  loadCandidateProfiles(requestId);
   $('generate-version').onclick=async()=>{
     const button=$('generate-version');button.disabled=true;
     try{
-      const data=await api('/api/config/versions','POST',{});
+      const selection=$('candidate-profile').value;
+      const data=await api('/api/config/versions','POST',selection?{profile_id:Number(selection)}:{});
       if(page!=='Configuratie'||requestId!==configRequest)return;
       message(data.created?'Kandidaatversie '+data.version.id+' opgeslagen.':'Geen wijzigingen: bestaande kandidaatversie '+data.version.id+'.');
       await loadVersions(requestId);
@@ -73,13 +75,26 @@ function renderConfig(root){
   };
   loadVersions(requestId);
 }
+async function loadCandidateProfiles(requestId){
+  try{
+    const data=await api('/api/eap-profiles');
+    if(page!=='Configuratie'||requestId!==configRequest)return;
+    const select=$('candidate-profile');
+    for(const p of data.profiles){
+      const option=document.createElement('option');
+      option.value=String(p.id);option.textContent='PAP + EAP-TLS · '+p.name;
+      option.disabled=!p.references_eligible;select.append(option);
+    }
+    $('candidate-profile-status').textContent=data.profiles.length?'Kies expliciet een profiel voor een EAP-kandidaat.':'Nog geen EAP-profielen.';
+  }catch(e){if(page==='Configuratie'&&requestId===configRequest)$('candidate-profile-status').textContent=e.message}
+}
 async function loadVersions(requestId){
   try{
     const data=await api('/api/config/versions');
     if(page!=='Configuratie'||requestId!==configRequest||!$('version-list'))return;
     loadActive(requestId);
     const target=$('version-list');
-    target.innerHTML=data.versions.length?`<div class="tablewrap"><table><thead><tr><th>Versie</th><th>Aangemaakt</th><th>Clients</th><th>Gebruikers</th><th>Status</th><th></th></tr></thead><tbody>${data.versions.map(v=>`<tr><td>v${v.id}</td><td>${esc(new Date(v.created_at).toLocaleString())}</td><td>${v.clients}</td><td>${v.users}</td><td>${esc(validationLabel(v.status))}</td><td><button class="small secondary" data-version="${v.id}">Bekijken</button></td></tr>`).join('')}</tbody></table></div>`:'Nog geen kandidaatversies.';
+    target.innerHTML=data.versions.length?`<div class="tablewrap"><table><thead><tr><th>Versie</th><th>Type</th><th>Aangemaakt</th><th>Clients</th><th>Gebruikers</th><th>Status</th><th></th></tr></thead><tbody>${data.versions.map(v=>`<tr><td>v${v.id}</td><td>${v.mode==='eap_tls'?'PAP + EAP-TLS':'PAP'}</td><td>${esc(new Date(v.created_at).toLocaleString())}</td><td>${v.clients}</td><td>${v.users}</td><td>${esc(validationLabel(v.status))}</td><td><button class="small secondary" data-version="${v.id}">Bekijken</button></td></tr>`).join('')}</tbody></table></div>`:'Nog geen kandidaatversies.';
     target.querySelectorAll('[data-version]').forEach(b=>b.onclick=async()=>{
       try{const version=await api('/api/config/versions/'+b.dataset.version);if(page==='Configuratie'&&requestId===configRequest)showVersion(version)}
       catch(e){if(page==='Configuratie'&&requestId===configRequest)message(e.message,true)}
@@ -88,8 +103,9 @@ async function loadVersions(requestId){
 }
 function showVersion(v){
   const target=$('version-detail');if(!target)return;
-  target.innerHTML=`<div class="card"><div class="toolbar"><h2>Versie ${v.id} · wijzigingen</h2><button id="validate-version">Configuratie valideren</button></div><p><strong>${esc(validationLabel(v.status))}</strong>${v.checked_at?" · "+esc(new Date(v.checked_at).toLocaleString())+" · FreeRADIUS "+esc(v.engine):""}</p><p>Validatie controleert de syntaxis, niet de werking van authenticatie. Activering is afzonderlijk.</p><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre><div id="activation-panel"></div></div>`;
-  renderActivation(v);
+  target.innerHTML=`<div class="card"><div class="toolbar"><h2>Versie ${v.id} · wijzigingen</h2><button id="validate-version" ${v.mode==='eap_tls'?'disabled':''}>Configuratie valideren</button></div><p><strong>${esc(validationLabel(v.status))}</strong>${v.checked_at?" · "+esc(new Date(v.checked_at).toLocaleString())+" · FreeRADIUS "+esc(v.engine):""}</p><p>Validatie controleert de syntaxis, niet de werking van authenticatie. Activering is afzonderlijk.</p><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre>${v.mode==='eap_tls'?`<h2>EAP-TLS en netwerkbeleid</h2><p class="muted">Vastgelegde certificaatfingerprints, profiel en regels. Het volledige materiaal is versleuteld opgeslagen.</p><pre>${esc(v.preview.eap)}</pre>`:''}<div id="activation-panel"></div></div>`;
+  if(v.mode==='eap_tls')$('activation-panel').textContent='EAP-kandidaat: validatie en activatie nog niet beschikbaar. De actieve PAP-versie blijft ongewijzigd.';
+  else renderActivation(v);
   const button=$('validate-version');
   button.onclick=async()=>{
     button.disabled=true;button.textContent='Valideren…';

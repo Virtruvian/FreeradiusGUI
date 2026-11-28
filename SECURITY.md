@@ -47,3 +47,5 @@ PEAP development lab uses only a randomly generated synthetic account/password i
 For synthetic PEAP compatibility testing only, lab subprocesses use a tmpfs-local OPENSSL_CONF enabling default and legacy providers. MD4/DES are legacy primitives needed by MSCHAPv2. This does not enable them globally or alter the active EAP-TLS runtime, TLS certificate validation, protocol minimum or explicit cipher security level. Production AD/PEAP crypto choices require separate review.
 
 The synthetic PEAP lab now defaults to the packaged OpenSSL policy without added provider overrides. Explicit `legacy` mode is available for comparison only; its provider configuration remains limited to disposable test processes. Neither mode changes the existing runtime or host OpenSSL policy.
+
+The AD draft accepts only bounded typed domain settings, rejects unknown fields (including credentials), and performs no network access or command execution. Save/delete is authenticated and CSRF-protected. Draft settings are not included in active or candidate configurations. No AD authentication, trust or join is implied by a saved draft. Existing PAP and EAP-TLS remain independent.

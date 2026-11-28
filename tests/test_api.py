@@ -416,3 +416,34 @@ def test_eap_drafts(api,tmp_path,monkeypatch):
             si.vault(c,create=True)
         assert exc.value.status_code==503
         assert not si.KEY_FILE.exists()
+
+
+def test_ad_draft(api):
+    path='/api/ad-settings'
+    assert api.get(path).json()=={'configured':False,'status':'not_configured','draft':None}
+    initial=api.post('/api/config/versions').json()['version']['id']
+    draft={'domain':' AD.Example.TEST. ','netbios':'example','computer':'radius-lab',
+           'dns_servers':['192.0.2.10','2001:db8::10'],'preferred_dc':'DC01.ad.example.test'}
+    assert api.get(path,auth=('admin','wrong')).status_code==401
+    assert api.put(path,json=draft,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    result=api.put(path,json=draft)
+    assert result.status_code==200
+    assert result.json()=={'configured':True,'status':'draft','draft':{
+        'domain':'ad.example.test','realm':'AD.EXAMPLE.TEST','netbios':'EXAMPLE',
+        'computer':'RADIUS-LAB','dns_servers':['192.0.2.10','2001:db8::10'],
+        'preferred_dc':'dc01.ad.example.test'}}
+    assert api.get(path).json()==result.json()
+    assert api.get('/api/state').json()['ad_status']=='draft'
+    for invalid in (
+        {'domain':'ad.test\n[global]'}, {'domain':'localhost'}, {'domain':'192.0.2.10'},
+        {'netbios':'EXAMPLE;bad'}, {'computer':'EXAMPLE'}, {'computer':'12345'},
+        {'dns_servers':['127.0.0.1']}, {'dns_servers':['::ffff:127.0.0.1']},
+        {'dns_servers':['192.0.2.10','192.0.2.10']}, {'preferred_dc':'dc.other.test'},
+        {'join_password':'must-not-be-saved'},
+    ):
+        assert api.put(path,json={**draft,**invalid}).status_code==422
+        assert api.get(path).json()==result.json()
+    assert api.post('/api/config/versions').json()['version']['id']==initial
+    assert api.delete(path,headers={'X-CSRF-Token':'wrong'}).status_code==403
+    assert api.delete(path).json()['status']=='not_configured'
+    assert api.get('/api/state').json()['ad_status']=='not_configured'

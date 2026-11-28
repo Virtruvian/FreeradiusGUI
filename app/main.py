@@ -18,6 +18,7 @@ import server_identities
 import csr_requests
 import eap_profiles
 import network_policies
+import ad_settings
 from fastapi.responses import Response
 import json
 from threading import Lock
@@ -47,6 +48,7 @@ def db():
         csr_requests.init_requests(conn)
         eap_profiles.init_profiles(conn)
         network_policies.init_policies(conn)
+        ad_settings.init_settings(conn)
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -116,8 +118,26 @@ def state():
         preview = render_clients(c.execute('SELECT * FROM clients ORDER BY name'), True)
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
+        ad_status=ad_settings.read(c)['status']
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.4.0-dev.6', 'radius_status':health['status'], 'radius_health':health}
+    return {'ad_status':ad_status, 'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.5.0-dev.1', 'radius_status':health['status'], 'radius_health':health}
+
+@app.get('/api/ad-settings', dependencies=[Depends(auth)])
+def get_ad_settings():
+    with db() as c:
+        return ad_settings.read(c)
+
+@app.put('/api/ad-settings', dependencies=[Depends(write)])
+def put_ad_settings(item:ad_settings.DomainDraft):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        return ad_settings.save(c,item)
+
+@app.delete('/api/ad-settings', dependencies=[Depends(write)])
+def delete_ad_settings():
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        return ad_settings.remove(c)
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():

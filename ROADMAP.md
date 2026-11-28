@@ -51,3 +51,5 @@ PEAP inner account and method selection verified; authentication not yet success
 PEAP OpenSSL compatibility did not resolve the failure. Added missing MSCHAP authentication registration matching upstream inner-tunnel and stronger password verification assertions. Target-host retest pending.
 
 ARM64 PEAP functional baseline passed after MSCHAP registration fix with lab-only legacy providers. Default system-crypto retest pending before AD configuration work.
+
+Default-system OpenSSL PEAP functional test reported passing on ARM64. Added optional AD domain draft GUI, normalization and authenticated API; no connection or domain join. Target-host tests pending; DNS/Kerberos discovery next.

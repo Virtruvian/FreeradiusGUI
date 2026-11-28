@@ -12,6 +12,7 @@ import time
 
 check=runpy.run_path('/usr/local/bin/eap-check.py')
 RAM=check['RAM']
+policy=runpy.run_path('/usr/local/bin/eap-policy.py')
 FIXTURES=Path('/lab-fixtures')
 SECRET='SyntheticSyntaxOnly2026'
 # This fixed allowlist exists only in the throwaway lab.
@@ -59,7 +60,7 @@ def diagnostics(server,client):
     for label,source,pattern in checks:
         print(label+': '+('yes' if re.search(pattern,source,re.IGNORECASE) else 'not detected'),flush=True)
 
-def probe(top,server_name,identity,cert,expected,log,daemon,label):
+def probe(top,server_name,identity,cert,expected,log,daemon,label,check_vlan=False,expected_vlan=None):
     config=top/'supplicant.conf'
     config.write_text('network={\n'
         '    key_mgmt=WPA-EAP\n'
@@ -88,6 +89,10 @@ def probe(top,server_name,identity,cert,expected,log,daemon,label):
         passed=p.returncode==0 and success and accepted and not rejected
     else:
         passed=p.returncode!=0 and failure and rejected and not accepted and 'timed out' not in out.lower()
+    if check_vlan:
+        vlan_ok=policy['final_vlan_matches'](server,expected_vlan,expected)
+        print('Final reply VLAN attributes: '+('OK' if vlan_ok else 'FAIL')+' (expected '+(str(expected_vlan) if expected_vlan is not None else 'none')+')',flush=True)
+        passed=passed and vlan_ok
     print(label+': '+('PASS' if passed else 'FAIL')+
           f' (client_exit={p.returncode}, accept={accepted}, reject={rejected}, success={success}, failure={failure})',flush=True)
     if not passed:
@@ -96,7 +101,7 @@ def probe(top,server_name,identity,cert,expected,log,daemon,label):
 
 def main():
     os.umask(0o077)
-    if len(sys.argv)!=2 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}',sys.argv[1]):
+    if len(sys.argv) not in (2,3) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}',sys.argv[1]):
         raise ValueError('Expected test server DNS name')
     if not RAM.is_mount():
         raise ValueError('Dedicated tmpfs required')
@@ -104,14 +109,31 @@ def main():
         raise ValueError('Network isolation required')
     raw=sys.stdin.buffer.read(1024*1024+1)
     if len(raw)>1024*1024:raise ValueError('Oversized material')
-    chain,key,roots=check['material'](json.loads(raw))
+    request=json.loads(raw)
+    policy_mode=len(sys.argv)==3
+    expected_vlan=None
+    positive='accept'
+    if policy_mode:
+        if not isinstance(request,dict) or set(request)!={'material','rules'}:
+            raise ValueError('Expected typed policy envelope')
+        if sys.argv[2]=='deny':
+            positive='reject'
+        elif re.fullmatch(r'[0-9]{1,4}',sys.argv[2]) and 1<=int(sys.argv[2])<=4094:
+            expected_vlan=int(sys.argv[2])
+        else:
+            raise ValueError('Expected VLAN or deny')
+        rendered=policy['render'](request['rules'])
+        request=request['material']
+    else:
+        rendered=POLICY
+    chain,key,roots=check['material'](request)
     gid=grp.getgrnam('freerad').gr_gid
     for name in ('server-root.crt','allowed.crt','allowed.key','denied.crt','denied.key','untrusted.crt','untrusted.key'):
         if not (FIXTURES/name).is_file():raise ValueError('Missing lab fixture')
     with tempfile.TemporaryDirectory(prefix='functional-',dir=RAM) as tmp:
         top=Path(tmp)
         conf=check['prepare_config'](top,chain,key,roots,gid)
-        check['write'](conf/'sites-enabled/freeradiusui_eap_deny',POLICY.encode(),gid)
+        check['write'](conf/'sites-enabled/freeradiusui_eap_deny',rendered.encode(),gid)
         p=subprocess.run(['freeradius','-XC','-d',str(conf)],stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
         if p.returncode!=0:
@@ -129,14 +151,14 @@ def main():
                 time.sleep(.2)
             else:raise RuntimeError('Daemon startup timed out')
             tests=[
-                ('freeradiusui-lab-client','allowed','accept','Trusted and authorized client'),
+                ('freeradiusui-lab-client','allowed',positive,'Trusted client / configured decision'),
                 ('freeradiusui-lab-other','allowed','reject','Wrong claimed identity'),
                 ('freeradiusui-lab-denied','denied','reject','Trusted but not authorized client'),
                 ('freeradiusui-lab-client','untrusted','reject','Untrusted client certificate'),
-                ('freeradiusui-lab-client','allowed','accept','Positive control after denials'),
+                ('freeradiusui-lab-client','allowed',positive,'Repeat configured decision after denials'),
             ]
             for identity,cert,expected,label in tests:
-                if not probe(top,sys.argv[1],identity,cert,expected,log,daemon,label):return 1
+                if not probe(top,sys.argv[1],identity,cert,expected,log,daemon,label,policy_mode,expected_vlan if expected=='accept' else None):return 1
             print('EAP-TLS functional lab: PASS',flush=True)
             return 0
         finally:

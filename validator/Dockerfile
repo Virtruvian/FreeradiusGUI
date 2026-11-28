@@ -17,6 +17,8 @@ RUN chmod 0644 /usr/local/bin/validation-worker.py && python3 -m py_compile /usr
 COPY radius-supervisor.py /usr/local/bin/radius-supervisor.py
 RUN chmod 0644 /usr/local/bin/radius-supervisor.py && python3 -m py_compile /usr/local/bin/radius-supervisor.py \
     && python3 -c "import runpy; runpy.run_path('/usr/local/bin/radius-supervisor.py')"
+COPY eap-policy.py /usr/local/bin/eap-policy.py
+RUN chmod 0644 /usr/local/bin/eap-policy.py && python3 /usr/local/bin/eap-policy.py
 COPY eap-lab.py /usr/local/bin/eap-lab.py
 RUN chmod 0644 /usr/local/bin/eap-lab.py && python3 -m py_compile /usr/local/bin/eap-lab.py \
     && python3 -c "import runpy; runpy.run_path('/usr/local/bin/eap-lab.py')" \

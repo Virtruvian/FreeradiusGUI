@@ -173,3 +173,16 @@ The functional EAP lab's certificate authorization virtual server explicitly set
 ## Ordered network policy drafts
 
 The five isolated EAP-TLS functional tests were reported passing on ARM64. Networkbeleid now supports ordered per-profile EAP-TLS rules, exact username/CN matching, allow/deny, enable/disable, and optional VLAN selection for allow rules. Lowest priority number wins; unmatched means deny. The simulator tests rule matching only, not certificates or authentication. Rules, VLANs and EAP profiles are not yet part of active configuration snapshots. No new trust or runtime changes. Referenced VLAN IDs and profiles cannot be deleted while rules exist. Rebuild only UI. Production policy must additionally address certificate identity issuance, revocation and runtime validation.
+
+## Functional network policy / VLAN lab
+
+The GUI policy simulator was reported working on ARM64. The disposable lab now accepts typed rules from the actual saved profile, validates all fields and renders an ordered if/elsif/default-deny EAP certificate authorization server. Allow rules may set Tunnel-Type (13), Tunnel-Medium-Type (6) and Tunnel-Private-Group-Id. No names or arbitrary directives are interpolated. The final outer RADIUS reply debug block is checked for the expected three attributes and tag, in addition to the prior eapol_test result. This checks FreeRADIUS output, not a physical switch's VLAN enforcement.
+
+Use only the synthetic profile and previously generated fixture directory. Ensure the saved rules allow freeradiusui-lab-client with VLAN 100 and deny the other fixture identities (or leave them unmatched). Run from the project directory:
+```bash
+sudo docker compose --profile tools build validator
+# Reuse LAB if it exists and is still valid, or generate a new set:
+LAB=$(bash scripts/create-eap-lab-clients.sh "$HOME/radius-cert-test") && test -d "$LAB"
+bash scripts/test-eap-network-policy.sh "$LAB" "WiFi EAP-TLS" blabla.intra 100
+```
+Then add an enabled priority-10 deny rule for the same identity in the GUI and repeat with the final argument `deny`; all five requests must be rejected without VLAN attributes. Disable or remove that deny rule and repeat with 100. The expected decision is specified independently, never derived from the simulator. The renderer includes a build-time self-test for rule ordering, disabled rules, input rejection and final-reply parsing. Target-host functional tests are pending. No UI or runtime rebuild/recreation needed; no production activation. Remove synthetic fixture directories when done.

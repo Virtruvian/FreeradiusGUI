@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from local_users import LocalUser, user_values, render_users
 from radius_status import read_status
+import config_versions
 
 DB = os.getenv('UI_DB', '/data/ui.sqlite3')
 STATIC = Path(__file__).parent / 'static'
@@ -28,6 +29,7 @@ def db():
         conn.execute('CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, address TEXT UNIQUE NOT NULL, secret TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS vlans (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS local_users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password_hash TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
+        config_versions.init_versions(conn)
         yield conn
 
 def auth(c: HTTPBasicCredentials = Depends(basic)):
@@ -98,7 +100,7 @@ def state():
         users = [dict(r) for r in c.execute('SELECT id,username,enabled FROM local_users ORDER BY username')]
         users_preview = render_users(c.execute('SELECT * FROM local_users ORDER BY username'), masked=True)
     health = read_status()
-    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.2', 'radius_status':health['status'], 'radius_health':health}
+    return {'csrf':TOKEN, 'clients':clients, 'vlans':vlans, 'preview':preview, 'users':users, 'users_preview':users_preview, 'version':'0.2.0-dev.3', 'radius_status':health['status'], 'radius_health':health}
 
 @app.get('/api/radius-status', dependencies=[Depends(auth)])
 def radius_status():
@@ -184,3 +186,23 @@ def delete_user(ident:int):
     with db() as c:
         if not c.execute('DELETE FROM local_users WHERE id=?',(ident,)).rowcount: raise HTTPException(404,'Gebruiker niet gevonden.')
     return {'ok':True}
+
+@app.get('/api/config/versions', dependencies=[Depends(auth)])
+def config_history():
+    with db() as c:
+        return {'versions':config_versions.list_versions(c)}
+
+@app.get('/api/config/versions/{ident}', dependencies=[Depends(auth)])
+def config_detail(ident:int):
+    with db() as c:
+        row=c.execute('SELECT * FROM config_versions WHERE id=?',(ident,)).fetchone()
+        if row is None:
+            raise HTTPException(404,'Kandidaatversie niet gevonden.')
+        return config_versions.version_detail(row)
+
+@app.post('/api/config/versions', dependencies=[Depends(write)])
+def config_create():
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        version,created=config_versions.create_version(c,render_clients,render_users)
+        return {'created':created,'version':version}

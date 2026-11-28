@@ -90,3 +90,31 @@ def test_radius_health(api,tmp_path,monkeypatch):
         path.write_text(invalid)
         assert api.get('/api/radius-status').json()['status']=='unknown'
     assert api.get('/api/radius-status',auth=('admin','wrong')).status_code==401
+
+def test_config_versions(api):
+    secret1='SyntheticClientSecret001'
+    secret2='SyntheticClientSecret002'
+    password='SyntheticUserPassword001'
+    ident=api.post('/api/clients',json={'name':'AP-01','address':'192.0.2.1','secret':secret1}).json()['id']
+    assert api.post('/api/users',json={'username':'labuser','password':password}).status_code==201
+    assert api.post('/api/config/versions',headers={'X-CSRF-Token':'wrong'}).status_code==403
+    assert api.get('/api/config/versions',auth=('admin','wrong')).status_code==401
+    first=api.post('/api/config/versions').json()
+    assert first['created'] and first['version']['status']=='unvalidated'
+    v1=first['version']['id']
+    assert first['version']['clients']==1 and first['version']['users']==1
+    assert 'REDACTED' in str(first) and secret1 not in str(first) and password not in str(first)
+    assert not api.post('/api/config/versions').json()['created']
+    assert api.put(f'/api/clients/{ident}',json={'name':'AP-01','address':'192.0.2.1','secret':secret2}).status_code==200
+    second=api.post('/api/config/versions').json()
+    assert second['created'] and 'Shared secret gewijzigd: AP-01' in second['version']['diff']
+    assert secret1 not in str(second) and secret2 not in str(second)
+    assert api.get(f'/api/config/versions/{v1}').json()==first['version']
+    assert len(api.get('/api/config/versions').json()['versions'])==2
+    assert api.get('/api/config/versions/9999').status_code==404
+    with main.db() as c:
+        import json
+        snapshot=json.loads(c.execute('SELECT payload FROM config_versions WHERE id=?',(v1,)).fetchone()[0])
+        assert secret1 in snapshot['files']['clients.conf'] and secret2 not in snapshot['files']['clients.conf']
+        h=snapshot['users'][0]['password_hash']
+        assert h in snapshot['files']['authorize'] and h not in str(first)

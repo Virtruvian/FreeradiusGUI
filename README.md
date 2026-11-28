@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.2.0-dev.2
+# FreeradiusUI — v0.2.0-dev.3
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -84,3 +84,9 @@ sudo docker compose --profile runtime exec -T --interactive=false radius /usr/lo
 ```
 
 Open the dashboard. The RADIUS-service card should display Online (test) after a successful probe. The runtime writes only status and Unix timestamp atomically to a separate named volume, mounted read-only by the UI. The UI polls every 15 seconds; the runtime probes every 30 seconds. Missing or malformed data is not reported healthy. A heartbeat older than 90 seconds is reported as stale, so a stopped service may appear online briefly. To test, stop only radius, observe the stale state, start radius again and verify recovery. The UI's draft DB and secrets are not shared with the runtime. No ports are exposed by the runtime.
+
+## Configuration candidates (milestone 2, step 4)
+
+On Configuratie, select Kandidaat genereren. The UI stores an immutable snapshot of the generated clients.conf and authorize files, the underlying enabled account/client records and a redacted diff against the previous saved candidate. Repeated generation without changes returns the same version. Secret-only rotations are flagged without displaying the values. The last 50 candidates are listed; all stored versions remain in the database. VLAN catalog entries do not yet affect RADIUS files. Candidates are explicitly unvalidated and inactive; the runtime is not modified. No activation or rollback API is available yet. Snapshots contain sensitive credential material and are stored in the existing private SQLite volume; production encryption and retention are pending.
+
+Update only the UI image; the isolated radius service remains running. Verify generation, repeated generation, a draft change, another candidate, and read-only review of the earlier candidate. Never use real credentials in this prototype.

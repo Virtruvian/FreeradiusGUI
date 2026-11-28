@@ -10,7 +10,7 @@ function render(){ $('title').textContent=page; $('nav').replaceChildren();for(c
 if(page==='Dashboard'){root.innerHTML=`<div class="grid"><div class="card"><span class="muted">RADIUS-service</span><span id="radius-health-value" class="metric radius-health" role="status">Status ophalen…</span><span id="radius-health-detail" class="muted">Geïsoleerde testservice</span></div>${[['AD-integratie','Niet ingesteld'],['RADIUS-clients',state.clients.length],['VLANs',state.vlans.length],['Lokale gebruikers',state.users.length]].map(([k,v])=>`<div class="card"><span class="muted">${k}</span><span class="metric">${esc(v)}</span><span class="muted">Conceptomgeving</span></div>`).join('')}</div><div class="card"><h2>Configuratiestatus</h2><p>Beheer clients, VLANs en lokale gebruikers. De RADIUS-testservice gebruikt nog geen GUI-configuratie. Er worden geen live wijzigingen toegepast.</p></div>`;paintRadiusHealth(state.radius_health);pollRadiusHealth();return;}
 if(page==='RADIUS-clients'||page==='VLANs'){const client=page==='RADIUS-clients',items=client?state.clients:state.vlans;root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>${page}</h2><span class="muted">${items.length} conceptrecords</span></div><button id="add">+ Toevoegen</button></div><div class="tablewrap"><table><thead><tr>${(client?['Naam','IP / CIDR','Secret','Acties']:['VLAN ID','Naam','Omschrijving','Acties']).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${(client?[r.name,r.address,'••••••••']:[r.id,r.name,r.description]).map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="small secondary" data-edit="${r.id}">Bewerken</button><button class="small danger" data-delete="${r.id}">Verwijder</button></td></tr>`).join('')}</tbody></table></div>${items.length?'':'<p>Nog geen records. Voeg er een toe om te beginnen.</p>'}</div>`;$('add').onclick=()=>edit(client);root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(client,items.find(r=>r.id===Number(b.dataset.edit))));root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Dit conceptrecord verwijderen?'))return;try{await api('/api/'+(client?'clients':'vlans')+'/'+b.dataset.delete,'DELETE');await refresh();message('Record verwijderd.')}catch(e){message(e.message,true)}});return;}
 if(page==='Lokale gebruikers'){renderUsers(root);return;}
-if(page==='Configuratie'){root.innerHTML=`<div class="card"><h2>clients.conf · concept</h2><p>Shared secrets zijn gemaskeerd. Valideer de echte gegenereerde configuratie via de CLI (README). VLANs zijn nog niet gekoppeld aan policies.</p><pre>${esc(state.preview)}</pre></div><div class="card"><h2>files / authorize · lokale PAP-gebruikers</h2><p>Wachtwoordhashes zijn gemaskeerd; uitgeschakelde gebruikers worden niet geëxporteerd.</p><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, diff, validatie en rollback. Nog niet beschikbaar.</p></div>`;return;}
+if(page==='Configuratie'){renderConfig(root);return;}
 const descriptions={'Certificaten':'Importeren, ketens, sleutelbeheer en CSR-generatie.','EAP-profielen':'EAP-TLS en PEAP-MSCHAPv2, later eventueel EAP-TTLS.','Active Directory':'Optionele domeinkoppeling en groepsselectie.','Lokale gebruikers':'Lokale accounts onafhankelijk van AD.','Netwerkbeleid':'Geordende allow/deny-regels en VLAN-toewijzing.','Live logging':'Authenticatieresultaten en foutdiagnose.','Instellingen':'HTTPS, beheeraccounts en back-ups.'};root.innerHTML=`<div class="card"><h2>${page}</h2><p>${esc(descriptions[page])}</p><span class="tag">GEPLAND · nog niet geïmplementeerd</span></div>`;
 }
 function edit(client,record){$('modal-title').textContent=(record?'Bewerken':'Toevoegen')+' · '+(client?'RADIUS-client':'VLAN');const fields=client?[['name','Naam',record?.name,'text',true],['address','IP / CIDR',record?.address,'text',true],['secret',record?'Nieuw shared secret (leeg = behouden)':'Shared secret (leeg = genereren)','','password',false]]:[['id','VLAN ID',record?.id,'number',true],['name','Naam',record?.name,'text',true],['description','Omschrijving',record?.description,'text',false]];$('fields').innerHTML=fields.map(([n,l,v,t,req])=>`<label for="f-${n}">${esc(l)}</label><input id="f-${n}" name="${n}" type="${t}" value="${esc(v)}" ${req?'required':''} ${t==='number'?'min="1" max="4094"':''} autocomplete="off">`).join('');$('editor').onsubmit=async e=>{e.preventDefault();const body=Object.fromEntries(new FormData(e.target));if(!client)body.id=Number(body.id);try{const result=await api('/api/'+(client?'clients':'vlans')+(record?'/'+record.id:''),record?'PUT':'POST',body);$('modal').close();await refresh();if(result.secret){message('Record opgeslagen. Gegenereerd shared secret (eenmalig zichtbaar; kopieer veilig): '+result.secret);}else{message('Concept opgeslagen.');}}catch(e){$('modal').close();message(e.message,true)}};$('modal').showModal();}
@@ -52,3 +52,44 @@ async function pollRadiusHealth(){
   finally{clearTimeout(timer);healthPending=false;paintRadiusHealth(state.radius_health);}
 }
 setInterval(pollRadiusHealth,15000);
+
+let configRequest=0;
+function renderConfig(root){
+  const requestId=++configRequest;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Kandidaatconfiguratie</h2><span class="muted">Stap 1 van 3 · genereren en vergelijken</span></div><button id="generate-version">Kandidaat genereren</button></div><p>Maak een vaste versie van de huidige RADIUS-clients en ingeschakelde lokale gebruikers. VLANs zijn nog alleen een catalogus. Genereren wijzigt de draaiende RADIUS-service niet.</p><span class="tag">NIET GEVALIDEERD · GEEN ACTIVATIE</span></div><div class="card"><h2>Configuratiehistorie</h2><div id="version-list" class="muted">Versies ophalen…</div></div><div id="version-detail"></div><div class="card"><h2>Huidig concept · clients.conf</h2><pre>${esc(state.preview)}</pre></div><div class="card"><h2>Huidig concept · files / authorize</h2><pre>${esc(state.users_preview)}</pre></div><div class="card"><h2>Geavanceerde editor</h2><p>Gepland: afzonderlijke custom blocks, validatie en rollback.</p></div>`;
+  $('generate-version').onclick=async()=>{
+    const button=$('generate-version');button.disabled=true;
+    try{
+      const data=await api('/api/config/versions','POST',{});
+      if(page!=='Configuratie'||requestId!==configRequest)return;
+      message(data.created?'Kandidaatversie '+data.version.id+' opgeslagen. Nog niet gevalideerd.':'Geen wijzigingen: bestaande kandidaatversie '+data.version.id+'.');
+      await loadVersions(requestId);
+      if(page==='Configuratie'&&requestId===configRequest)showVersion(data.version);
+    }catch(e){if(page==='Configuratie'&&requestId===configRequest)message(e.message,true)}
+    finally{button.disabled=false;}
+  };
+  loadVersions(requestId);
+}
+async function loadVersions(requestId){
+  try{
+    const data=await api('/api/config/versions');
+    if(page!=='Configuratie'||requestId!==configRequest||!$('version-list'))return;
+    const target=$('version-list');
+    target.innerHTML=data.versions.length?`<div class="tablewrap"><table><thead><tr><th>Versie</th><th>Aangemaakt</th><th>Clients</th><th>Gebruikers</th><th>Status</th><th></th></tr></thead><tbody>${data.versions.map(v=>`<tr><td>v${v.id}</td><td>${esc(new Date(v.created_at).toLocaleString())}</td><td>${v.clients}</td><td>${v.users}</td><td>Niet gevalideerd</td><td><button class="small secondary" data-version="${v.id}">Bekijken</button></td></tr>`).join('')}</tbody></table></div>`:'Nog geen kandidaatversies.';
+    target.querySelectorAll('[data-version]').forEach(b=>b.onclick=async()=>{
+      try{const version=await api('/api/config/versions/'+b.dataset.version);if(page==='Configuratie'&&requestId===configRequest)showVersion(version)}
+      catch(e){if(page==='Configuratie'&&requestId===configRequest)message(e.message,true)}
+    });
+  }catch(e){if(page==='Configuratie'&&requestId===configRequest&&$('version-list'))$('version-list').textContent=e.message}
+}
+function showVersion(v){
+  const target=$('version-detail');if(!target)return;
+  target.innerHTML=`<div class="card"><h2>Versie ${v.id} · wijzigingen</h2><p>Vergelijking met de vorige opgeslagen kandidaat, niet met de actieve RADIUS-configuratie. Gegevens voor authenticatie zijn gemaskeerd.</p><pre class="config-diff"></pre><h2>clients.conf</h2><pre>${esc(v.preview['clients.conf'])}</pre><h2>authorize</h2><pre>${esc(v.preview.authorize)}</pre></div>`;
+  const pre=target.querySelector('.config-diff');
+  for(const line of v.diff.split('\n')){
+    const span=document.createElement('span');span.textContent=line+'\n';
+    if(line.startsWith('+'))span.className='diff-add';
+    else if(line.startsWith('-'))span.className='diff-remove';
+    pre.append(span);
+  }
+}

@@ -27,3 +27,5 @@ PKCS#12 import with a two-certificate chain reported successful on ARM64. Step 3
 CSR lifecycle reported successful on ARM64. Milestone 4 step 1 adds EAP-TLS draft profiles and explicit root-CA selection with protected references. Runtime rendering, client identity binding, authorization, EAP handshake tests and PEAP remain pending.
 
 EAP-TLS draft profile creation reported successful on ARM64. Step 2 adds isolated fixed EAP-TLS configuration rendering and syntax validation. Positive and negative EAP handshake tests, identity binding, authorization and activation remain pending.
+
+Isolated EAP-TLS syntax check reported successful on ARM64. Step 3 adds a disposable functional test harness using the chosen synthetic profile, explicit supplicant server name verification, a fixed lab-only identity/CN allowlist and positive/negative controls. Target-host results pending; production policy and EAP activation remain pending.

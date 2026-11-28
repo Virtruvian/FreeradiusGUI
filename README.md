@@ -140,3 +140,28 @@ Under EAP-profielen create, edit or delete a draft profile. Select a current ser
 ## EAP-TLS isolated syntax check (milestone 4, step 2)
 
 Click EAP valideren on a saved profile. The UI sends only the selected typed certificate/key material through the existing validation Unix socket. The worker validates and normalizes it, builds a fixed TLS-only configuration in a temporary copy of the packaged config in a dedicated tmpfs and runs freeradius -XC. TLS 1.2 only for this initial compatibility test; resumption disabled, explicit client roots and a deny-all certificate authorization virtual server. No daemon is started. The result is a transient syntax check, not an EAP handshake or trust decision, and does not change saved candidates or active runtime. No raw diagnostics, keys or configuration are returned. The temporary directory is cleaned on normal completion; restart the validator to clear the tmpfs after abnormal termination. Use synthetic data only. Rebuild UI and validator, recreate only ui and validation. The radius service stays on its existing image until an explicit upgrade.
+
+## Isolated functional EAP-TLS lab (milestone 4, step 3)
+
+The target-host syntax check was reported successful. For the functional lab use ONLY the synthetic test CA and server profile. The test CA's private key stays on the host. The fixture script creates two CA-signed client identities and one untrusted self-signed leaf, all short lived. This is a separate disposable network-none container, not the validation service or active RADIUS runtime. It reuses the saved profile's server identity and client trust roots and the syntax lab's configuration builder, replacing deny-all only in the lab with a fixed identity/CN allowlist. The supplicant independently checks the server's test CA and exact DNS name. No production authorization model is implied. Debug output is confined to the dedicated tmpfs and not returned; a timeout or nonzero exit alone never passes a negative test.
+
+On the test host, from the repository:
+
+```bash
+sudo docker compose --profile tools build validator
+LAB=$(bash scripts/create-eap-lab-clients.sh "$HOME/radius-cert-test") && test -d "$LAB"
+sudo -v
+set -o pipefail
+sudo timeout 15s docker compose exec -T --interactive=false ui python3 -c '
+import json
+from main import db
+from eap_profiles import validation_material
+with db() as c:
+    row=c.execute("SELECT id FROM eap_profiles WHERE name=?",("WiFi EAP-TLS",)).fetchone()
+    if row is None: raise SystemExit("Test profile missing")
+    print(json.dumps(validation_material(c,row["id"])))
+' </dev/null | sudo docker run --rm -i --network none --security-opt no-new-privileges --tmpfs /run/freeradiusui-eap-check:rw,noexec,nosuid,nodev,size=32m,mode=0755 --mount "type=bind,source=$LAB,target=/lab-fixtures,readonly" --entrypoint /usr/bin/timeout freeradiusui-validator:latest 120s python3 /usr/local/bin/eap-lab.py blabla.intra
+echo "Exitcodes: ${PIPESTATUS[*]}"
+```
+
+Adjust the profile and server DNS name only to the actual synthetic test profile. Never print or tee the material pipeline. Expected: five PASS results and exit codes 0 0. Remove the generated fixture directory securely after testing (it contains test client private keys). No service recreation is required. Existing validator/runtime containers remain on their prior images. This does not cover revoked certificates, intermediate CA path restrictions, production policy, real switches/APs, or EAP activation. Test scripts still require target-host verification.

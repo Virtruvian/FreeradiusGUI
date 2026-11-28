@@ -1,5 +1,5 @@
 FROM debian:13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends freeradius freeradius-utils python3 python3-cryptography \
+RUN apt-get update && apt-get install -y --no-install-recommends freeradius freeradius-utils python3 python3-cryptography eapoltest \
     && rm -rf /var/lib/apt/lists/*
 COPY validate.sh /usr/local/bin/validate
 COPY test-local-pap.sh /usr/local/bin/test-local-pap
@@ -17,4 +17,8 @@ RUN chmod 0644 /usr/local/bin/validation-worker.py && python3 -m py_compile /usr
 COPY radius-supervisor.py /usr/local/bin/radius-supervisor.py
 RUN chmod 0644 /usr/local/bin/radius-supervisor.py && python3 -m py_compile /usr/local/bin/radius-supervisor.py \
     && python3 -c "import runpy; runpy.run_path('/usr/local/bin/radius-supervisor.py')"
+COPY eap-lab.py /usr/local/bin/eap-lab.py
+RUN chmod 0644 /usr/local/bin/eap-lab.py && python3 -m py_compile /usr/local/bin/eap-lab.py \
+    && python3 -c "import runpy; runpy.run_path('/usr/local/bin/eap-lab.py')" \
+    && command -v eapol_test
 ENTRYPOINT ["/usr/local/bin/validate"]

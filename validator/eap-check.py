@@ -114,32 +114,36 @@ def validate(request):
     if not RAM.is_mount():return 'error'
     try:
         with tempfile.TemporaryDirectory(prefix='check-',dir=RAM) as tmp:
-            top=Path(tmp)
-            os.chown(top,0,gid)
-            top.chmod(0o750)
-            conf=top/'raddb'
-            shutil.copytree(BASE,conf,symlinks=True)
-            for path in [conf,*conf.rglob('*')]:
-                if not path.is_symlink():
-                    os.chown(path,0,gid)
-                    if path.is_dir():path.chmod(0o750)
-            radius=conf/'radiusd.conf'
-            content,n=re.subn(r'(?m)^\s*raddbdir\s*=.*$',lambda _: 'raddbdir = '+str(conf),radius.read_text())
-            if n!=1:return 'error'
-            write(radius,content.encode(),gid)
-            certdir=conf/'freeradiusui-eap'
-            certdir.mkdir(mode=0o750)
-            os.chown(certdir,0,gid)
-            certdir.chmod(0o750)
-            for name,data in [('server.pem',chain),('server.key',key),('roots.pem',roots)]:
-                write(certdir/name,data,gid)
-            write(conf/'mods-enabled/eap',EAP.replace('CERT_DIR',str(certdir)).encode(),gid)
-            write(conf/'sites-enabled/freeradiusui_eap_deny',DENY.encode(),gid)
-            # Do not use any candidate clients or users from previous checks.
-            write(conf/'clients.conf',b'client lab {\n ipaddr = 127.0.0.1\n secret = SyntheticSyntaxOnly2026\n require_message_authenticator = yes\n limit_proxy_state = yes\n}\n',gid)
-            write(conf/'mods-config/files/authorize',b'# No users in syntax lab\n',gid)
+            conf=prepare_config(Path(tmp),chain,key,roots,gid)
             p=subprocess.run(['freeradius','-XC','-d',str(conf)],stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
             return 'valid' if p.returncode==0 else 'invalid'
     except (OSError,ValueError,subprocess.SubprocessError):
         return 'error'
+
+
+def prepare_config(top,chain,key,roots,gid):
+    os.chown(top,0,gid)
+    top.chmod(0o750)
+    conf=top/'raddb'
+    shutil.copytree(BASE,conf,symlinks=True)
+    for path in [conf,*conf.rglob('*')]:
+        if not path.is_symlink():
+            os.chown(path,0,gid)
+            if path.is_dir():path.chmod(0o750)
+    radius=conf/'radiusd.conf'
+    content,n=re.subn(r'(?m)^\s*raddbdir\s*=.*$',lambda _: 'raddbdir = '+str(conf),radius.read_text())
+    if n!=1:raise ValueError('Unexpected packaged raddbdir')
+    write(radius,content.encode(),gid)
+    certdir=conf/'freeradiusui-eap'
+    certdir.mkdir(mode=0o750)
+    os.chown(certdir,0,gid)
+    certdir.chmod(0o750)
+    for name,data in [('server.pem',chain),('server.key',key),('roots.pem',roots)]:
+        write(certdir/name,data,gid)
+    write(conf/'mods-enabled/eap',EAP.replace('CERT_DIR',str(certdir)).encode(),gid)
+    write(conf/'sites-enabled/freeradiusui_eap_deny',DENY.encode(),gid)
+    # Do not use any candidate clients or users from previous checks.
+    write(conf/'clients.conf',b'client lab {\n ipaddr = 127.0.0.1\n secret = SyntheticSyntaxOnly2026\n require_message_authenticator = yes\n limit_proxy_state = yes\n}\n',gid)
+    write(conf/'mods-config/files/authorize',b'# No users in syntax lab\n',gid)
+    return conf

@@ -9,6 +9,7 @@ services:
       UI_DB: /data/ui.sqlite3
     volumes:
       - ui-data:/data
+      - identity-keys:/keys
       - radius-status:/run/freeradiusui-status:ro
       - validation-socket:/run/freeradiusui-validation
       - activation-socket:/run/freeradiusui-activation:ro
@@ -61,3 +62,4 @@ volumes:
   validation-socket:
   activation-socket:
   radius-state:
+  identity-keys:

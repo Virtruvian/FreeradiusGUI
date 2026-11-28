@@ -156,7 +156,9 @@ let certificateRequest=0;
 const certStatus={current:'Binnen geldigheid',expiring:'Verloopt binnenkort',expired:'Verlopen',not_yet_valid:'Nog niet geldig'};
 async function renderCertificates(root){
   const token=++certificateRequest;
-  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Certificaten en ketens</h2><span class="muted">Publieke X.509-inventaris</span></div><button id="cert-add">+ Importeren</button></div><p>Importeer een PEM-bundel of een DER-certificaat. Voor een keten: servercertificaat eerst, daarna de uitgevende CA's. Importeren stelt nog geen vertrouwen in en wijzigt de actieve RADIUS-configuratie niet.</p><span class="tag">GEEN PRIVÉSLEUTELS · GEEN EAP-ACTIVATIE</span></div><div id="cert-list" class="card">Certificaten ophalen…</div>`;
+  root.innerHTML=`<div class="card"><div class="toolbar"><div><h2>Certificaten en ketens</h2><span class="muted">Publieke X.509-inventaris</span></div><button id="cert-add">+ Importeren</button></div><p>Importeer een PEM-bundel of een DER-certificaat. Voor een keten: servercertificaat eerst, daarna de uitgevende CA's. Importeren stelt nog geen vertrouwen in en wijzigt de actieve RADIUS-configuratie niet.</p><span class="tag">PUBLIEKE INVENTARIS · GEEN EAP-ACTIVATIE</span></div><div id="cert-list" class="card">Certificaten ophalen…</div><div class="card"><div class="toolbar"><div><h2>Serveridentiteiten</h2><span class="muted">Certificaat + bijbehorende privésleutel</span></div><button id="identity-add">+ Importeren</button></div><p>Importeer PFX/P12 of een certificaatbundel met een afzonderlijke PEM-sleutel. Sleutels worden versleuteld opgeslagen, niet geëxporteerd en nog niet actief gebruikt.</p><div id="identity-list">Serveridentiteiten ophalen…</div></div>`;
+  $('identity-add').onclick=()=>editIdentity();
+  loadIdentities(token);
   $('cert-add').onclick=()=>editCertificate();
   try{
     const data=await api('/api/certificates');
@@ -187,6 +189,52 @@ function editCertificate(record){
       $('modal').close();
       if(page==='Certificaten'){render();message(record?'Naam gewijzigd.':'Publieke certificaten geïmporteerd. Nog niet actief.');}
     }catch(e){$('modal').close();if(page==='Certificaten')message(e.message,true)}
+    finally{button.disabled=false;}
+  };
+  $('modal').showModal();
+}
+
+async function loadIdentities(token){
+  try{
+    const data=await api('/api/server-identities');
+    if(page!=='Certificaten'||token!==certificateRequest)return;
+    const target=$('identity-list');
+    target.innerHTML=data.identities.length?data.identities.map(b=>`<details class="cert-bundle"><summary><strong>${esc(b.name)}</strong> · ${esc(b.certificates[0].subject)} · ${esc(certStatus[b.certificates[0].status])}</summary><p class="health-ok">Sleutelpaar gecontroleerd bij import · versleuteld opgeslagen</p><p class="muted">${b.certificates.length} certificaten · niet actief · geen trust-toewijzing</p>${b.certificates.map(c=>`<div class="cert-entry"><strong>${esc(c.subject)}</strong><dl><dt>Uitgever</dt><dd>${esc(c.issuer)}</dd><dt>Geldig tot</dt><dd>${esc(new Date(c.not_after).toLocaleString())}</dd><dt>SHA-256</dt><dd>${esc(c.sha256)}</dd></dl></div>`).join('')}<button class="small secondary" data-identity-edit="${b.id}">Naam wijzigen</button> <button class="small danger" data-identity-delete="${b.id}">Verwijder</button></details>`).join(''):'Nog geen serveridentiteiten.';
+    target.querySelectorAll('[data-identity-edit]').forEach(b=>b.onclick=()=>editIdentity(data.identities.find(x=>x.id===Number(b.dataset.identityEdit))));
+    target.querySelectorAll('[data-identity-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Serveridentiteit inclusief opgeslagen privésleutel verwijderen?'))return;try{await api('/api/server-identities/'+b.dataset.identityDelete,'DELETE');if(page==='Certificaten'){render();message('Serveridentiteit verwijderd.')}}catch(e){if(page==='Certificaten')message(e.message,true)}});
+  }catch(e){if(page==='Certificaten'&&token===certificateRequest)$('identity-list').textContent=e.message}
+}
+async function identityFile(id){
+  const f=$(id).files[0];
+  if(!f||f.size>262144)throw Error('Kies een bestand van maximaal 256 KiB.');
+  const bytes=new Uint8Array(await f.arrayBuffer());let binary='';
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(binary);
+}
+function editIdentity(record){
+  $('modal-title').textContent=record?'Serveridentiteit hernoemen':'Serveridentiteit importeren';
+  $('fields').innerHTML=`<label for="identity-name">Naam</label><input id="identity-name" required maxlength="80" value="${esc(record?.name)}">${record?'':`<label for="identity-format">Bestandsformaat</label><select id="identity-format"><option value="pkcs12">PFX / P12</option><option value="pem">Certificaat + PEM-sleutel</option></select><label for="identity-data" id="identity-data-label">PFX / P12 bestand</label><input id="identity-data" type="file" required accept=".pfx,.p12"><div id="identity-key-row" hidden><label for="identity-key">PEM-privésleutel</label><input id="identity-key" type="file" accept=".key,.pem"></div><label for="identity-password">Bestandswachtwoord (indien ingesteld)</label><input id="identity-password" type="password" maxlength="1024" autocomplete="new-password"><p class="muted">Alleen testgegevens. Import is geen activatie. Wachtwoord wordt niet bewaard.</p>`}`;
+  if(!record)$('identity-format').onchange=()=>{
+    const pem=$('identity-format').value==='pem';
+    $('identity-data').value='';$('identity-key').value='';
+    $('identity-data').accept=pem?'.pem,.crt,.cer,.der':'.pfx,.p12';
+    $('identity-data-label').textContent=pem?'Certificaat / keten (server eerst)':'PFX / P12 bestand';
+    $('identity-key-row').hidden=!pem;$('identity-key').required=pem;
+  };
+  $('editor').onsubmit=async e=>{
+    e.preventDefault();const button=$('editor').querySelector('[type=submit]');button.disabled=true;
+    try{
+      const payload={name:$('identity-name').value};
+      if(!record){
+        payload.format=$('identity-format').value;
+        payload.password=$('identity-password').value;
+        payload.data=await identityFile('identity-data');
+        if(payload.format==='pem')payload.key=await identityFile('identity-key');
+      }
+      await api('/api/server-identities'+(record?'/'+record.id:''),record?'PUT':'POST',payload);
+      $('modal').close();$('fields').replaceChildren();
+      if(page==='Certificaten'){render();message(record?'Naam gewijzigd.':'Serveridentiteit geïmporteerd. Nog niet actief.');}
+    }catch(e){if($('identity-password'))$('identity-password').value='';if(page==='Certificaten')message(e.message,true);alert(e.message)}
     finally{button.disabled=false;}
   };
   $('modal').showModal();

@@ -190,3 +190,45 @@ def test_public_certificate_inventory(api):
     assert api.get('/api/certificates',auth=('admin','wrong')).status_code==401
     assert api.delete(f'/api/certificates/{ident}',headers={'X-CSRF-Token':'wrong'}).status_code==403
     assert api.delete(f'/api/certificates/{ident}').status_code==200
+
+def test_server_identity(api,tmp_path,monkeypatch):
+    import base64
+    import server_identities as si
+    from datetime import datetime,timedelta,timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes,serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.fernet import Fernet
+    monkeypatch.setattr(si,'KEY_FILE',tmp_path/'identity.key')
+    key=ec.generate_private_key(ec.SECP256R1())
+    name=x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'radius.example.test')])
+    now=datetime.now(timezone.utc)
+    cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(1).not_valid_before(now-timedelta(days=1)).not_valid_after(now+timedelta(days=90))
+        .add_extension(x509.BasicConstraints(ca=False,path_length=None),critical=True).sign(key,hashes.SHA256()))
+    def b64(raw): return base64.b64encode(raw).decode()
+    pem=cert.public_bytes(serialization.Encoding.PEM)
+    raw=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+    pfx=pkcs12.serialize_key_and_certificates(b'lab',key,cert,None,serialization.BestAvailableEncryption(b'SyntheticPass'))
+    payload={'name':'Lab identity','format':'pkcs12','data':b64(pfx),'password':'SyntheticPass'}
+    assert api.post('/api/server-identities',json={**payload,'password':'wrong'}).status_code==422
+    r=api.post('/api/server-identities',json=payload)
+    assert r.status_code==201
+    ident=r.json()['id']
+    assert 'encrypted_key' not in r.text and 'SyntheticPass' not in r.text
+    with main.db() as c:
+        encrypted=c.execute('SELECT encrypted_key FROM server_identities WHERE id=?',(ident,)).fetchone()[0]
+        plaintext=Fernet(si.KEY_FILE.read_bytes()).decrypt(encrypted)
+        assert plaintext==key.private_bytes(serialization.Encoding.DER,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+        assert (si.KEY_FILE.stat().st_mode & 0o777)==0o600
+    assert api.post('/api/server-identities',json={'name':'PEM','format':'pem','data':b64(pem),'key':b64(raw)}).status_code==201
+    other=ec.generate_private_key(ec.SECP256R1()).private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+    assert api.post('/api/server-identities',json={'name':'Mismatch','format':'pem','data':b64(pem),'key':b64(other)}).status_code==422
+    assert api.get('/api/server-identities',auth=('admin','wrong')).status_code==401
+    assert api.delete(f'/api/server-identities/{ident}',headers={'X-CSRF-Token':'wrong'}).status_code==403
+    assert api.put(f'/api/server-identities/{ident}',json={'name':'Renamed'}).status_code==200
+    si.KEY_FILE.unlink()
+    assert api.post('/api/server-identities',json={**payload,'name':'Missing vault'}).status_code==503
+    assert not si.KEY_FILE.exists()
+    assert api.delete(f'/api/server-identities/{ident}').status_code==200

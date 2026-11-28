@@ -1,4 +1,4 @@
-# FreeradiusUI — v0.3.0-dev.1
+# FreeradiusUI — v0.3.0-dev.2
 
 A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
@@ -124,3 +124,7 @@ Test v1, v2, then v1 again; check active version after restarting radius. All ac
 ## Public certificate inventory (milestone 3, step 1)
 
 Open Certificaten and import a public PEM chain or single DER certificate (max 256 KiB and 16 certificates). PEM chains should be leaf-to-root. The UI displays subject, issuer, validity dates, CA indication, SHA-256 fingerprint, serial and adjacent signature checks. These are inspection checks only, not a PKIX trust decision or revocation check. Rename or delete a bundle; to replace certificate bytes import a new bundle. No private keys, PKCS#12, trust assignment, EAP configuration or runtime activation in this step. Existing RADIUS versions are unchanged. Rebuild only the UI image. Test with synthetic certificates; Python test dependencies also require cryptography >= 42.
+
+## Server identities (milestone 3, step 2)
+
+Import PFX/P12 or a certificate (PEM chain or DER) and one PEM private key from Certificaten > Serveridentiteiten. Each file is limited to 256 KiB. RSA 2048–8192 and NIST P-256/P-384/P-521 are supported. CA private keys, mismatched keys, unrelated or ambiguous chains, and incompatible explicit EKUs are rejected. Partial chains are allowed; this is not trust validation. Private key material is encrypted with Fernet in SQLite; the encryption key is generated in the separate identity-keys Docker volume, mode 0600. Both volumes must be backed up securely; a lost encryption key cannot be recreated for existing identities. This protects a database-only copy, not a compromised UI or Docker host. Import passwords are not stored. No key download, CSR, certificate trust assignment or EAP activation yet. Rebuild only UI; keep existing volumes.

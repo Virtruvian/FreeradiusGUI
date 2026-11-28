@@ -1,5 +1,5 @@
 FROM debian:13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends freeradius freeradius-utils python3-minimal \
+RUN apt-get update && apt-get install -y --no-install-recommends freeradius freeradius-utils python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY validate.sh /usr/local/bin/validate
 COPY test-local-pap.sh /usr/local/bin/test-local-pap
@@ -9,5 +9,6 @@ COPY radius-status.sh /usr/local/bin/radius-status
 RUN chmod 0755 /usr/local/bin/validate /usr/local/bin/test-local-pap /usr/local/bin/radius-start /usr/local/bin/radius-health /usr/local/bin/radius-status \
     && for script in validate test-local-pap radius-start radius-health radius-status; do /bin/sh -n "/usr/local/bin/$script" || exit 1; done
 COPY validation-worker.py /usr/local/bin/validation-worker.py
-RUN chmod 0644 /usr/local/bin/validation-worker.py && python3 -m py_compile /usr/local/bin/validation-worker.py
+RUN chmod 0644 /usr/local/bin/validation-worker.py && python3 -m py_compile /usr/local/bin/validation-worker.py \
+    && python3 -c "import runpy; runpy.run_path('/usr/local/bin/validation-worker.py')"
 ENTRYPOINT ["/usr/local/bin/validate"]

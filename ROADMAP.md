@@ -49,3 +49,5 @@ Active EAP-TLS wire checks, restart persistence, and manual rollback/reactivatio
 PEAP inner account and method selection verified; authentication not yet successful. Added lab-only legacy crypto compatibility and preflight; target-host confirmation pending.
 
 PEAP OpenSSL compatibility did not resolve the failure. Added missing MSCHAP authentication registration matching upstream inner-tunnel and stronger password verification assertions. Target-host retest pending.
+
+ARM64 PEAP functional baseline passed after MSCHAP registration fix with lab-only legacy providers. Default system-crypto retest pending before AD configuration work.

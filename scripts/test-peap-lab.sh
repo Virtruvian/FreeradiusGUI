@@ -1,7 +1,9 @@
 #!/bin/bash
 # Host administrator only; use the existing synthetic server profile.
 set -euo pipefail
-test "$#" -eq 3 || { echo "Usage: bash $0 FIXTURE_DIR PROFILE SERVER_DNS" >&2; exit 2; }
+test "$#" -eq 3 || test "$#" -eq 4 || { echo "Usage: bash $0 FIXTURE_DIR PROFILE SERVER_DNS [system|legacy]" >&2; exit 2; }
+mode="${4:-system}"
+case "$mode" in system|legacy) ;; *) echo "Invalid crypto mode" >&2; exit 2;; esac
 lab=$(realpath "$1")
 test -d "$lab" && test -f "$lab/server-root.crt"
 cd "$(dirname "$0")/.."
@@ -20,5 +22,5 @@ with db() as c:
   --tmpfs /run/freeradiusui-eap-check:rw,noexec,nosuid,nodev,size=32m,mode=0755 \
   --mount "type=bind,source=$lab/server-root.crt,target=/lab-fixtures/server-root.crt,readonly" \
   --entrypoint /usr/bin/timeout freeradiusui-validator:latest \
-  120s python3 /usr/local/bin/peap-lab.py "$3"
+  120s python3 /usr/local/bin/peap-lab.py "$3" "$mode"
 echo "PEAP lab pipeline: PASS"

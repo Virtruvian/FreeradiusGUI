@@ -210,8 +210,11 @@ def probe(top,dns,user,password,expected,log,daemon,label,env):
 
 def main():
     os.umask(0o077)
-    if len(sys.argv)!=2 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}',sys.argv[1]):
+    if len(sys.argv) not in (2,3) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}',sys.argv[1]):
         raise ValueError('Expected test server DNS name')
+    mode=sys.argv[2] if len(sys.argv)==3 else 'system'
+    if mode not in ('system','legacy'):
+        raise ValueError('Invalid crypto mode')
     if set(os.listdir('/sys/class/net'))!={'lo'} or not RAM.is_mount():
         raise ValueError('Network isolation and dedicated tmpfs required')
     if not ROOT.is_file():
@@ -225,7 +228,14 @@ def main():
     wrong=secrets.token_hex(24)
     with tempfile.TemporaryDirectory(prefix='peap-functional-',dir=RAM) as tmp:
         top=Path(tmp)
-        env=crypto_environment(top)
+        if mode=='legacy':
+            env=crypto_environment(top)
+        else:
+            # Use the image's packaged OpenSSL policy, not inherited overrides.
+            env=dict(os.environ)
+            env.pop('OPENSSL_CONF',None)
+            env.pop('OPENSSL_MODULES',None)
+            print('PEAP lab crypto mode: system (no additional provider configuration)',flush=True)
         conf=check['prepare_config'](top,chain,key,roots,gid)
         userfile=conf/'mods-config/files/peap-lab'
         check['write'](userfile,f'"{USER}" Cleartext-Password := "{password}"\n'.encode('ascii'),gid)

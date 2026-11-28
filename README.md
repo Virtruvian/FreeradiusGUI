@@ -1,6 +1,6 @@
 # FreeradiusUI — v0.2.0-dev.1
 
-A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. No persistent active RADIUS daemon, EAP, AD, certificates or policy engine yet.
+A lightweight FreeRADIUS management UI. **Development prototype only.** Local PAP account drafts are now supported. An optional isolated RADIUS daemon is available for runtime smoke testing. No UI draft activation, managed EAP, AD, certificates or policy engine yet.
 
 ## Start
 
@@ -38,7 +38,7 @@ This checks generated clients.conf against the Debian package baseline, not a fu
 ## Development
 Python API tests: install fastapi, httpx and pytest in a virtual environment and run python -m pytest -q. Read AGENTS.md first. See ROADMAP.md and SECURITY.md.
 
-The UI Docker build, browser rendering, local admin login and offline configuration validation have been reported successful on ARM64. AMD64, live RADIUS authentication and the complete regression suite on the deployed image still need verification. Do not use in production.
+The UI Docker build, browser rendering, local admin login, offline configuration validation and isolated PAP tests (including the database export) have been reported successful on ARM64. AMD64, persistent runtime smoke testing and the complete regression suite on the deployed image still need verification. Do not use in production.
 
 ## Local PAP acceptance test
 
@@ -56,3 +56,17 @@ Rebuild both UI and validator images after updating the repository. Expected: kn
 ## Troubleshooting image permissions
 
 The UI runs as UID 10001, not root. The Dockerfile normalizes source directory/file permissions and checks imports, static asset readability and synthetic password hashing during the build as that user. Scope `umask 077` to secret creation in a subshell, not the entire interactive shell. If updating from an earlier failing build, pull the fixed revision and rebuild only `ui`; keep the data volume and `.env` intact. Check `docker compose ps -a`, UI logs and HTTP 401 on loopback.
+
+## Isolated persistent runtime (milestone 2, step 2)
+
+The optional `radius` service runs the same built image as the validator. It uses no external network, no published ports, and no UI database or configuration volume. It starts with an empty users file and a randomly generated, loopback-only health client. Each start validates the baseline before starting FreeRADIUS. The healthcheck expects a real Access-Reject from the isolated server. This verifies responsiveness and rejection of an unknown account, not successful EAP or production authentication.
+
+```sh
+sudo docker compose --profile tools build validator
+sudo docker compose --profile runtime up -d --no-deps radius
+sudo docker compose --profile runtime ps -a
+sudo docker compose --profile runtime logs --tail=30 radius
+sudo docker compose --profile runtime exec -T --interactive=false radius /usr/local/bin/radius-health </dev/null
+```
+
+The runtime should be running and become healthy after its first successful probe. Stop only the runtime with `sudo docker compose --profile runtime stop radius`. If rebuilding the validator for a version upgrade, recreate the runtime explicitly only after checking compatibility. The UI remains in draft mode and does not display runtime health yet. No activation or rollback API is provided in this step.

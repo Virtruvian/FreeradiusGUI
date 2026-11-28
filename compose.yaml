@@ -14,11 +14,27 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
   validator:
+    image: freeradiusui-validator:latest
     build: ./validator
     profiles: [tools]
     network_mode: none
     stdin_open: true
     security_opt:
       - no-new-privileges:true
+  radius:
+    image: freeradiusui-validator:latest
+    pull_policy: never
+    profiles: [runtime]
+    network_mode: none
+    entrypoint: ["/usr/local/bin/radius-start"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/radius-health"]
+      interval: 30s
+      timeout: 8s
+      start_period: 10s
+      retries: 3
 volumes:
   ui-data:

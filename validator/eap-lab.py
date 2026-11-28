@@ -27,6 +27,31 @@ POLICY='''server freeradiusui_eap_deny {
 }
 '''
 
+
+def diagnostics(server,client):
+    # Fixed labels only: never print matched text, packet dumps, keys or secrets.
+    checks=[
+        ('server: EAP-TLS module reached',server,r'\beap_tls\s*:'),
+        ('server: client certificate received',server,r'TLS-Client-Cert-(?:Subject|Common-Name|Serial)'),
+        ('server: expected client CN assigned',server,r'TLS-Client-Cert-Common-Name\s*(?::=|=)\s*"?freeradiusui-lab-client\b'),
+        ('server: client CN in session-state',server,r'session-state:TLS-Client-Cert-Common-Name'),
+        ('server: certificate authorization virtual server reached',server,r'(?:virtual server|server|Virtual server)\s+["\x27]?freeradiusui_eap_deny\b'),
+        ('server: lab identity/CN condition true',server,r'if\s*\([^\n]*TLS-Client-Cert-Common-Name[^\n]*\)\s*->\s*TRUE'),
+        ('server: lab identity/CN condition false',server,r'if\s*\([^\n]*TLS-Client-Cert-Common-Name[^\n]*\)\s*->\s*FALSE'),
+        ('server: explicit policy reject',server,r'\[reject\]\s*=\s*reject'),
+        ('server: certificate verification failure',server,r'certificate verify failed|certificate verification failed|verify error|unable to get (?:local )?issuer certificate|self.signed certificate|unknown ca|certificate has expired|unsupported certificate purpose'),
+        ('server: TLS alert',server,r'TLS.*(?:alert|fatal)|SSL.*(?:alert|fatal)'),
+        ('server: TLS handshake completed',server,r'Handshake is finished|TLS session established|SSL negotiation finished successfully'),
+        ('server: username filter rejection',server,r'filter_username[^\n]*(?:reject|invalid)|User-Name[^\n]*(?:not allowed|invalid)'),
+        ('client: server certificate verification failure',client,r'certificate verification failed|certificate verify failed|unable to get (?:local )?issuer certificate|unknown ca|self.signed certificate|certificate has expired|CTRL-EVENT-EAP-TLS-CERT-ERROR'),
+        ('client: server DNS name mismatch',client,r'domain(?:_match| match| name)[^\n]*(?:mismatch|not match|failed|failure)|(?:domain|hostname)[^\n]*does not match|no matching (?:subjectAltName|DNS name)'),
+        ('client: TLS alert',client,r'TLS.*(?:alert|fatal)|SSL.*(?:alert|fatal)'),
+        ('client: certificate or private key load error',client,r'failed to (?:load|read|set|configure)[^\n]*(?:certificate|private key)|private key[^\n]*(?:failed|error|mismatch)'),
+    ]
+    print('===== FILTERED EAP DIAGNOSTICS (indicators, not definitive causes) =====',flush=True)
+    for label,source,pattern in checks:
+        print(label+': '+('yes' if re.search(pattern,source,re.IGNORECASE) else 'not detected'),flush=True)
+
 def probe(top,server_name,identity,cert,expected,log,daemon,label):
     config=top/'supplicant.conf'
     config.write_text('network={\n'
@@ -58,6 +83,8 @@ def probe(top,server_name,identity,cert,expected,log,daemon,label):
         passed=p.returncode!=0 and failure and rejected and not accepted and 'timed out' not in out.lower()
     print(label+': '+('PASS' if passed else 'FAIL')+
           f' (client_exit={p.returncode}, accept={accepted}, reject={rejected}, success={success}, failure={failure})',flush=True)
+    if not passed:
+        diagnostics(server,out)
     return passed
 
 def main():

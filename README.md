@@ -165,3 +165,5 @@ echo "Exitcodes: ${PIPESTATUS[*]}"
 ```
 
 Adjust the profile and server DNS name only to the actual synthetic test profile. Never print or tee the material pipeline. Expected: five PASS results and exit codes 0 0. Remove the generated fixture directory securely after testing (it contains test client private keys). No service recreation is required. Existing validator/runtime containers remain on their prior images. This does not cover revoked certificates, intermediate CA path restrictions, production policy, real switches/APs, or EAP activation. Test scripts still require target-host verification.
+
+On a failed functional EAP probe, the lab emits fixed diagnostic indicators for TLS verification, certificate attributes, identity/CN policy evaluation and supplicant errors. These are pattern-based indicators, not definitive evidence of absence. Raw logs remain suppressed. No authentication behavior is changed by these diagnostics.
